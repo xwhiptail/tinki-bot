@@ -1824,7 +1824,7 @@ class TestAIContextGathering:
         message.channel.fetch_message.assert_not_awaited()
 
     async def test_troubleshooting_first_reply_explains_how_to_answer(self):
-        from cogs.ai import TROUBLESHOOTING_REPLY_HINT
+        from cogs.ai_troubleshooting import TROUBLESHOOTING_REPLY_HINT
         cog = make_ai_cog()
         message = make_message("Tinki help fix my PC crashes")
         message.guild = None
@@ -1890,7 +1890,7 @@ class TestAIContextGathering:
         cog._generate_grounded_reply = AsyncMock(return_value="Does the monitor report no signal?")
         cog._send_reply_chunks = AsyncMock()
         cog._save_ai_memory = MagicMock()
-        with patch("cogs.ai.build_troubleshooting_context", new=AsyncMock(return_value=history)) as lookup:
+        with patch("cogs.ai_troubleshooting.build_troubleshooting_context", new=AsyncMock(return_value=history)) as lookup:
             await cog.on_message(message)
         lookup.assert_awaited_once()
         assert "audio continues" in cog._generate_grounded_reply.await_args.args[6]

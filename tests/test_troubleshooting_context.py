@@ -394,7 +394,7 @@ async def test_channel_answer_window_stays_narrow(conversation, interactive_cog,
 
 
 async def test_joining_subject_must_also_have_access_to_context_sources(conversation, interactive_cog):
-    from cogs.ai import TROUBLESHOOTING_ACCESS_REPLY
+    from cogs.ai_troubleshooting import TROUBLESHOOTING_ACCESS_REPLY
     message, channels, _ = conversation
     cog = interactive_cog
     await cog.on_message(message)
@@ -467,7 +467,7 @@ async def test_user_can_end_the_interactive_session(conversation, interactive_co
 
 @pytest.mark.parametrize("during_generation", [False, True])
 async def test_followup_rechecks_source_permissions_and_discards_session(conversation, interactive_cog, during_generation):
-    from cogs.ai import TROUBLESHOOTING_ACCESS_REPLY
+    from cogs.ai_troubleshooting import TROUBLESHOOTING_ACCESS_REPLY
     message, channels, _ = conversation
     cog = interactive_cog
     await cog.on_message(message)
@@ -544,7 +544,7 @@ async def test_stop_during_generation_cancels_pending_answer(conversation, inter
 
 
 async def test_session_storage_and_turns_are_bounded(conversation, interactive_cog, monkeypatch):
-    import cogs.ai as ai_module
+    import cogs.ai_troubleshooting as ai_module
     message, channels, _ = conversation
     cog = interactive_cog
     monkeypatch.setattr(ai_module, "SESSION_LIMIT", 2)

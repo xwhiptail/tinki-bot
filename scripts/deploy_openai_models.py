@@ -15,7 +15,7 @@ import zlib
 
 
 MODEL_FILES = ("config.py", "utils/openai_helpers.py", "tests/test_openai_models.py")
-AI_FILES = MODEL_FILES + ("cogs/ai.py", "utils/troubleshooting_context.py", "tests/test_troubleshooting_context.py")
+AI_FILES = MODEL_FILES + ("cogs/ai.py", "cogs/ai_troubleshooting.py", "utils/troubleshooting_context.py", "tests/test_troubleshooting_context.py")
 MODEL_KEYS = ("OPENAI_MODEL", "OPENAI_FAST_MODEL")
 
 
