@@ -4,7 +4,7 @@ Keep this file in sync when bot commands or listener-driven command behavior cha
 
 Update checklist:
 
-1. Add or update focused tests in `tests/test_tinki_bot.py`
+1. Add or update focused tests in the matching `tests/test_<area>.py` (cog tests are split by cog; shared factories live in `tests/tinki_test_support.py`)
 2. Run `python3 -m pytest --collect-only -q`
 3. Refresh the command-to-test mapping below
 4. Run the narrowest relevant pytest slice, then `python3 -m pytest -q` when the change is broad
@@ -32,13 +32,13 @@ The tagged cameo/image listener test includes `release the files on @cate` and g
 | Replying to tracked random AI messages | `test_on_message_ignores_reply_ping_to_tracked_random_ai_message_without_text_mention`, `test_on_message_replies_to_tracked_random_ai_reply` |
 | Addressed replies to ordinary messages | `test_on_message_handles_addressed_untracked_reply`, `test_on_message_handles_addressed_reply_when_reference_unavailable`, `test_on_message_passes_reply_context_to_grounded_reply`, `test_on_message_ignores_unaddressed_untracked_reply` |
 | AI memory/context grounding | `test_memory_context_does_not_fallback_to_unrelated_user_memory`, `test_memory_context_allows_fallback_only_for_explicit_memory_lookup`, `test_update_memory_state_does_not_store_gaslighting_corrections_as_topics`, `test_relevant_history_does_not_fallback_to_stale_last_messages`, `test_relevant_history_ignores_gaslighting_corrections_even_with_overlap` |
-| OpenAI model routing and request compatibility | `test_create_chat_completion_uses_completion_token_limit_for_reasoning_models` and `test_gpt_wrap_fact_offloads_sync_openai_call_to_thread` in `tests/test_tinki_bot.py`; `test_sync_model_calls_preserve_content_and_normalize_parameters`, `test_async_model_call_preserves_json_output_contract`, `test_explicit_reasoning_removes_incompatible_sampling_without_mutating_input`, `test_fact_flavor_does_not_repeat_or_replace_verified_answer`, and model override coverage in `tests/test_openai_models.py` |
+| OpenAI model routing and request compatibility | `test_create_chat_completion_uses_completion_token_limit_for_reasoning_models` and `test_gpt_wrap_fact_offloads_sync_openai_call_to_thread` in `tests/test_ai_brain_and_context.py`; `test_sync_model_calls_preserve_content_and_normalize_parameters`, `test_async_model_call_preserves_json_output_contract`, `test_explicit_reasoning_removes_incompatible_sampling_without_mutating_input`, `test_fact_flavor_does_not_repeat_or_replace_verified_answer`, and model override coverage in `tests/test_openai_models.py` |
 
 ## Automatic Troubleshooting Context
 
 Automatic troubleshooting lookup is covered by
 `test_addressed_computer_troubleshooting_automatically_gathers_context` and
-`test_unaddressed_main_channel_followup_stays_silent` in `tests/test_tinki_bot.py`.
+`test_unaddressed_main_channel_followup_stays_silent` in `tests/test_ai_cog.py`.
 `test_verified_fact_flavor_keeps_tinki_gnome_identity` covers identity cleanup on
 deterministic fact replies, including model-generated flavor.
 `tests/test_troubleshooting_context.py` covers cross-channel named-person reports,
@@ -48,7 +48,7 @@ Interactive follow-ups are covered by
 `test_troubleshooting_reply_without_ping_uses_active_session` and
 `test_anyone_can_answer_pending_troubleshooting_without_ping_or_reply` and
 `test_troubleshooting_first_reply_explains_how_to_answer` in
-`tests/test_tinki_bot.py`. Standalone production coverage in
+`tests/test_ai_cog.py`. Standalone production coverage in
 `tests/test_troubleshooting_context.py` checks retained symptoms/answers, short
 one-question replies, silent unrelated/expired/foreign-user messages, command
 exclusion, stopping, duplicate in-flight replies, and permission revocation
@@ -85,7 +85,7 @@ checks that those partial reports reach the AI listener's generation step.
 | Evidence and retrieval limits | `test_invalid_model_sources_fail_closed`, `test_invalid_or_unavailable_ai_falls_back_to_real_quotes`, `test_scan_enforces_message_cap`, `test_timeout_retains_partial_results_and_marks_coverage`, `test_lore_includes_nearby_replies_but_not_distant_unrelated_messages` |
 
 Helper and cog coverage lives in `tests/test_channel_history.py`; listener routing
-and command registration/smoke coverage lives in `tests/test_tinki_bot.py`.
+lives in `tests/test_ai_listeners.py`, and command registration/smoke coverage in `tests/test_command_smoke.py`.
 
 ## Muse Bridge
 

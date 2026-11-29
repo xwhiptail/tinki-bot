@@ -51,15 +51,16 @@ From Windows, the equivalent is `.\deploy-ec2.ps1`.
 
 Local deploy host configuration should live in `deploy-ec2.local.sh` / `deploy-ec2.local.ps1` or the `TINKI_EC2_HOST` environment variable, not in committed repo files. New modules only reach the host through a full deploy; `--ai-only` and `--models-only` ship a fixed file list.
 
-The deploy script:
+The full deploy (`./deploy-ec2.sh` or `.\deploy-ec2.ps1`):
 
-- backs up `/opt/apps/tinki-bot/repo/tinki-bot.py`
-- snapshots `/opt/apps/tinki-bot/data`
-- compares local `HEAD` with GitHub `main` before uploading
-- reports the currently deployed commit from `/opt/apps/tinki-bot/repo/.deploy-commit`
-- uploads repo files to `/opt/apps/tinki-bot/repo`
-- writes the deployed commit to `/opt/apps/tinki-bot/repo/.deploy-commit`
-- restarts `tinki-bot.service`
+- compares local `HEAD` with GitHub `main` and refuses to deploy if they differ
+- builds the release with `git archive` from that commit, so uncommitted edits are never shipped
+- uploads it and runs `scripts/remote-release.sh` on the host, which:
+  - snapshots `/opt/apps/tinki-bot/data` to a root-only `backup/data_backup_*.tar.gz`
+  - stages the release beside the live repo and runs pytest on it as the service user with a throwaway data dir; a failure stops here with the live bot untouched
+  - swaps the staged directory in, writes `.deploy-commit`, and restarts `tinki-bot.service`
+  - waits for `on_ready` with every cog loaded and no automatic restarts; otherwise swaps the previous code back and restarts it
+  - keeps the previous code as a root-only `backup/release_rollback_*.tar.gz` (newest 3 kept)
 
 For repeated remote checks from Windows, prefer the wrapper scripts in `scripts/` over inline
 `powershell -Command` strings with nested `plink`, `bash`, and `python`.
@@ -118,7 +119,7 @@ cogs/
 pytest
 ```
 
-About 660 tests across `tests/` (most in `tests/test_tinki_bot.py`). Use `.venv/bin/python -m pytest` locally. Tests import directly from `utils/` modules and instantiate cog classes without a live Discord connection. `_wire_cog(cog)` sets `cmd.cog` on each `Command` so direct method calls work in tests.
+About 660 tests across `tests/`, one file per area (`test_ai_cog.py`, `test_ai_listeners.py`, `test_bowling.py`, `test_admin.py`, ...). Shared factories such as `make_ai_cog()` and `_wire_cog()` live in `tests/tinki_test_support.py`; autouse isolation fixtures live in `tests/conftest.py`. Use `.venv/bin/python -m pytest` locally. Tests import directly from `utils/` modules and instantiate cog classes without a live Discord connection. `_wire_cog(cog)` sets `cmd.cog` on each `Command` so direct method calls work in tests.
 
 Startup diagnostics in `cogs/admin.py` also run `pytest -q` and post the result to `#bot-test` with the other startup self-tests. `pytest.ini` disables the cache provider so Windows cache-path noise does not pollute deploy or startup output.
 
@@ -128,7 +129,7 @@ Startup diagnostics in `cogs/admin.py` also run `pytest -q` and post the result 
 - Preserve UTF-8 when editing files with user-facing strings. Do not re-save source or docs in a way that corrupts existing text.
 - When changing bot replies, embeds, labels, command help text, or docs, scan the edited file for garbled byte-sequence artifacts before finishing.
 - Prefer plain ASCII in source strings unless a real emoji or non-ASCII character is intentional. If non-ASCII text is intentional, keep it exact.
-- If a change touches user-facing text behavior, add or update a test in `tests/test_tinki_bot.py` that asserts the exact expected final string, so mojibake fails the test instead of slipping through on a loose substring match.
+- If a change touches user-facing text behavior, add or update a test in the matching `tests/test_<area>.py` that asserts the exact expected final string, so mojibake fails the test instead of slipping through on a loose substring match.
 - If a file already contains mojibake, fix it as part of the same change rather than preserving the broken text.
 
 ## Cross-Agent Handoff
@@ -184,7 +185,10 @@ sudo journalctl -u tinki-bot -n 50 --no-pager
 Rollback code:
 
 ```bash
-ls -lt /opt/apps/tinki-bot/repo/tinki-bot.py.backup_*
-cp /opt/apps/tinki-bot/repo/tinki-bot.py.backup_YYYYMMDD_HHMMSS /opt/apps/tinki-bot/repo/tinki-bot.py
+sudo ls -lt /opt/apps/tinki-bot/backup/release_rollback_*.tar.gz
+cd /opt/apps/tinki-bot
+sudo mv repo repo.bad_$(date +%Y%m%d_%H%M%S)
+sudo tar -xzf backup/release_rollback_YYYYMMDD_HHMMSS.tar.gz   # restores repo.prev.YYYYMMDD_HHMMSS
+sudo mv repo.prev.YYYYMMDD_HHMMSS repo
 sudo systemctl restart tinki-bot
 ```

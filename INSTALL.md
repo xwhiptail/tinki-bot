@@ -326,17 +326,20 @@ ssh tinki-ec2
 Code rollback:
 
 ```bash
-ls -lt /opt/apps/tinki-bot/repo/tinki-bot.py.backup_*
-cp /opt/apps/tinki-bot/repo/tinki-bot.py.backup_YYYYMMDD_HHMMSS /opt/apps/tinki-bot/repo/tinki-bot.py
+sudo ls -lt /opt/apps/tinki-bot/backup/release_rollback_*.tar.gz
+cd /opt/apps/tinki-bot
+sudo mv repo repo.bad_$(date +%Y%m%d_%H%M%S)
+sudo tar -xzf backup/release_rollback_YYYYMMDD_HHMMSS.tar.gz   # restores repo.prev.YYYYMMDD_HHMMSS
+sudo mv repo.prev.YYYYMMDD_HHMMSS repo
 sudo systemctl restart tinki-bot
 ```
 
 Data rollback:
 
 ```bash
-ls -lt /opt/apps/tinki-bot/backup/data_backup_*.tar.gz
+sudo ls -lt /opt/apps/tinki-bot/backup/data_backup_*.tar.gz
 cd /opt/apps/tinki-bot
-mv data data.bad_$(date +%Y%m%d_%H%M%S)
-tar -xzf /opt/apps/tinki-bot/backup/data_backup_YYYYMMDD_HHMMSS.tar.gz
+sudo mv data data.bad_$(date +%Y%m%d_%H%M%S)
+sudo tar -xzf /opt/apps/tinki-bot/backup/data_backup_YYYYMMDD_HHMMSS.tar.gz
 sudo systemctl restart tinki-bot
 ```

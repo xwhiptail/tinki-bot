@@ -29,7 +29,7 @@ Primary files:
 - Do not make deploy changes that overwrite runtime data by default.
 - Update `README.md` and `INSTALL.md` when deploy or operational steps change.
 - If changing bot commands, keep the command list in sync.
-- If adding or changing bot commands or listeners, add or update pytest coverage in `tests/test_tinki_bot.py` and refresh `docs/command-test-map.md`.
+- If adding or changing bot commands or listeners, add or update pytest coverage in the matching `tests/test_<area>.py` and refresh `docs/command-test-map.md`.
 
 ## Deploy Guidance
 

@@ -12,35 +12,43 @@ from cogs.tracking import Tracking
 from utils.atomic_json import write_json_atomic
 
 
-def test_write_json_atomic_round_trips_utf8(tmp_path):
-    target = tmp_path / "nested" / "personas.json"
+@pytest.fixture
+def store(tmp_path):
+    # A dedicated folder: conftest's autouse fixtures also write into tmp_path.
+    path = tmp_path / "store"
+    path.mkdir()
+    return path
+
+
+def test_write_json_atomic_round_trips_utf8(store):
+    target = store / "nested" / "personas.json"
     write_json_atomic(target, {"name": "Tinki ✨"}, ensure_ascii=False, indent=4)
     assert target.read_text(encoding="utf-8") == '{\n    "name": "Tinki ✨"\n}'
     assert list(target.parent.iterdir()) == [target]
 
 
-def test_write_json_atomic_keeps_old_file_when_serialization_fails(tmp_path):
-    target = tmp_path / "pity.json"
+def test_write_json_atomic_keeps_old_file_when_serialization_fails(store):
+    target = store / "pity.json"
     target.write_text('{"old": 1}', encoding="utf-8")
     with pytest.raises(TypeError):
         write_json_atomic(target, {"bad": object()})
     assert json.loads(target.read_text(encoding="utf-8")) == {"old": 1}
-    assert list(tmp_path.iterdir()) == [target]
+    assert list(store.iterdir()) == [target]
 
 
-def test_write_json_atomic_keeps_old_file_when_write_fails(tmp_path):
-    target = tmp_path / "scores.json"
+def test_write_json_atomic_keeps_old_file_when_write_fails(store):
+    target = store / "scores.json"
     target.write_text("[1, 2, 3]", encoding="utf-8")
     with patch("utils.atomic_json.os.fsync", side_effect=OSError("disk full")):
         with pytest.raises(OSError):
             write_json_atomic(target, [4, 5, 6])
     assert json.loads(target.read_text(encoding="utf-8")) == [1, 2, 3]
-    assert list(tmp_path.iterdir()) == [target]
+    assert list(store.iterdir()) == [target]
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
-def test_write_json_atomic_preserves_existing_mode(tmp_path):
-    target = tmp_path / "memory.json"
+def test_write_json_atomic_preserves_existing_mode(store):
+    target = store / "memory.json"
     target.write_text("{}", encoding="utf-8")
     os.chmod(target, 0o640)
     write_json_atomic(target, {"a": 1})

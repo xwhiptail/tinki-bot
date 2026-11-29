@@ -15,3 +15,39 @@ import tempfile
 _TEST_DATA_DIR = tempfile.mkdtemp(prefix="tinki-test-data-")
 os.environ["TINKI_DATA_DIR"] = _TEST_DATA_DIR
 atexit.register(shutil.rmtree, _TEST_DATA_DIR, ignore_errors=True)
+
+import sys
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def isolate_bowling_scores_file(tmp_path, monkeypatch):
+    import config  # after TINKI_DATA_DIR is redirected above
+
+    scores_file = tmp_path / "scores.json"
+    scores_file.write_text("[]", encoding="utf-8")
+
+    monkeypatch.setattr(config, "SCORES_FILE", str(scores_file), raising=False)
+
+    if "cogs.bowling" in sys.modules:
+        bowling_module = sys.modules["cogs.bowling"]
+        monkeypatch.setattr(bowling_module, "SCORES_FILE", str(scores_file), raising=False)
+        monkeypatch.setattr(bowling_module, "LEGACY_SCORES_FILES", [], raising=False)
+
+    return scores_file
+
+
+@pytest.fixture(autouse=True)
+def isolate_reminders_database_file(tmp_path, monkeypatch):
+    import config  # after TINKI_DATA_DIR is redirected above
+
+    db_file = tmp_path / "reminders.db"
+
+    monkeypatch.setattr(config, "DATABASE_FILE", str(db_file), raising=False)
+
+    if "cogs.reminders" in sys.modules:
+        reminders_module = sys.modules["cogs.reminders"]
+        monkeypatch.setattr(reminders_module, "DATABASE_FILE", str(db_file), raising=False)
+
+    return db_file

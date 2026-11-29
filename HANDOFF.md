@@ -20,7 +20,7 @@ Older entries were trimmed on 2026-11-29; use `git log -p HANDOFF.md` for the fu
 2. `git status --short --branch`
 3. Read `codex.md`, then this file, then read `AGENTS.md` and `CLAUDE.md`
 4. If the task touches runtime behavior, run the narrowest relevant test first
-5. If commands or listeners changed, update `tests/test_tinki_bot.py` and `docs/command-test-map.md` before handing off
+5. If commands or listeners changed, update the matching `tests/test_<area>.py` and `docs/command-test-map.md` before handing off
 
 ## Normal Flow
 

@@ -161,12 +161,13 @@ cd /path/to/tinki-bot
 ./deploy-ec2.sh
 ```
 
-3. The script will:
+3. The script deploys exactly the pushed commit (`git archive`, not your working tree) through `scripts/remote-release.sh`, which:
 
-- create `tinki-bot.py.backup_YYYYMMDD_HHMMSS` in `/opt/apps/tinki-bot/repo`
-- create `data_backup_YYYYMMDD_HHMMSS.tar.gz` in `/opt/apps/tinki-bot/backup`
-- upload the current repo files
-- restart `tinki-bot.service`
+- snapshots runtime data to a root-only `data_backup_YYYYMMDD_HHMMSS.tar.gz` in `/opt/apps/tinki-bot/backup`
+- runs the test suite on the staged release before touching the live code
+- swaps the release in, restarts `tinki-bot.service`, and waits for Discord `on_ready` with every cog loaded
+- rolls back to the previous code automatically if the restart or readiness check fails
+- keeps the previous code as `release_rollback_YYYYMMDD_HHMMSS.tar.gz` in `/opt/apps/tinki-bot/backup`
 
 To upgrade only the OpenAI models while other features are still pending, run
 `TINKI_EC2_INSTANCE_ID=your-instance-id ./deploy-ec2.sh --models-only` on
@@ -232,41 +233,33 @@ Restore those files to their original locations, remove files listed in
 The model deploy automatically restores its files and settings if tests or the
 service restart fail. It keeps the three most recent model snapshots.
 
-If a deploy breaks the bot, SSH to the server and roll back the code file:
-
-1. List recent backups:
+A failed full deploy rolls itself back. To return to the previous release by hand later, SSH to the server:
 
 ```bash
-ls -lt /opt/apps/tinki-bot/repo/tinki-bot.py.backup_*
-```
-
-2. Restore the version you want:
-
-```bash
-cp /opt/apps/tinki-bot/repo/tinki-bot.py.backup_YYYYMMDD_HHMMSS /opt/apps/tinki-bot/repo/tinki-bot.py
-```
-
-3. Restart the service:
-
-```bash
+sudo ls -lt /opt/apps/tinki-bot/backup/release_rollback_*.tar.gz
+cd /opt/apps/tinki-bot
+sudo mv repo repo.bad_$(date +%Y%m%d_%H%M%S)
+sudo tar -xzf backup/release_rollback_YYYYMMDD_HHMMSS.tar.gz   # restores repo.prev.YYYYMMDD_HHMMSS
+sudo mv repo.prev.YYYYMMDD_HHMMSS repo
 sudo systemctl restart tinki-bot
-sudo systemctl status tinki-bot --no-pager
 ```
+
+Then check it with `sudo systemctl status tinki-bot --no-pager`.
 
 If data was damaged and you need to restore the data snapshot:
 
 1. List recent data backups:
 
 ```bash
-ls -lt /opt/apps/tinki-bot/backup/data_backup_*.tar.gz
+sudo ls -lt /opt/apps/tinki-bot/backup/data_backup_*.tar.gz
 ```
 
 2. Restore one:
 
 ```bash
 cd /opt/apps/tinki-bot
-mv data data.bad_$(date +%Y%m%d_%H%M%S)
-tar -xzf /opt/apps/tinki-bot/backup/data_backup_YYYYMMDD_HHMMSS.tar.gz
+sudo mv data data.bad_$(date +%Y%m%d_%H%M%S)
+sudo tar -xzf /opt/apps/tinki-bot/backup/data_backup_YYYYMMDD_HHMMSS.tar.gz
 sudo systemctl restart tinki-bot
 ```
 
