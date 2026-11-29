@@ -64,7 +64,9 @@ EOF
     --instance-id "$TINKI_EC2_INSTANCE_ID" --region "${TINKI_AWS_REGION:-us-east-1}"
 fi
 
-REPO_FILES=(
+# Everything a release ships. Built from the commit with `git archive`, so
+# uncommitted local edits are never deployed.
+RELEASE_PATHS=(
   "deploy-ec2.sh"
   "deploy-ec2.ps1"
   "tinki-bot.py"
@@ -77,61 +79,29 @@ REPO_FILES=(
   "pytest.ini"
   ".env.example"
   ".gitignore"
+  "utils"
+  "cogs"
+  "tests"
+  "scripts"
+  "media"
 )
 
-REPO_DIRS=("utils" "cogs" "tests" "scripts" "media")
+DEPLOYED_COMMIT="$(remote_ssh "cat $(printf '%q' "$REMOTE_REPO_DIR/.deploy-commit") 2>/dev/null" || true)"
+echo "Deployed now:  ${DEPLOYED_COMMIT:0:7}"
 
-remote_bash <<EOF
+work_dir="$(mktemp -d)"
+trap 'rm -rf "$work_dir"' EXIT
+git -C "$PROJECT_ROOT" archive --format=tar.gz -o "$work_dir/release.tar.gz" "$LOCAL_COMMIT" -- "${RELEASE_PATHS[@]}"
+git -C "$PROJECT_ROOT" show "$LOCAL_COMMIT:scripts/remote-release.sh" > "$work_dir/remote-release.sh"
+
+remote_tmp="$(remote_ssh 'mktemp -d')"
+scp "${SSH_ARGS[@]}" -q "$work_dir/release.tar.gz" "$work_dir/remote-release.sh" "${SSH_TARGET}:${remote_tmp}/"
+
+# Stages, tests, swaps, restarts, verifies, and rolls back on failure.
+# See scripts/remote-release.sh.
+set +e
+remote_ssh "bash $(printf '%q' "$remote_tmp/remote-release.sh") $(printf '%q' "$remote_tmp/release.tar.gz") $(printf '%q' "$LOCAL_COMMIT")"
+status=$?
 set -e
-ts=\$(date +%Y%m%d_%H%M%S)
-backup_dir=/opt/apps/tinki-bot/backup
-mkdir -p "\$backup_dir"
-if [ -f "$REMOTE_REPO_DIR/tinki-bot.py" ]; then
-  cp "$REMOTE_REPO_DIR/tinki-bot.py" "$REMOTE_REPO_DIR/tinki-bot.py.backup_\$ts"
-fi
-if [ -d "$REMOTE_DATA_DIR" ]; then
-  # sudo: data/ can hold service-only (0600) files the deploy user cannot read.
-  # The snapshot contains private runtime data, so keep it root-only.
-  sudo tar -czf "\$backup_dir/data_backup_\$ts.tar.gz" -C /opt/apps/tinki-bot data
-  sudo chmod 600 "\$backup_dir/data_backup_\$ts.tar.gz"
-fi
-ls -1t "$REMOTE_REPO_DIR"/tinki-bot.py.backup_* 2>/dev/null | tail -n +4 | xargs -r rm --
-ls -1t "\$backup_dir"/data_backup_*.tar.gz 2>/dev/null | tail -n +4 | xargs -r sudo rm --
-EOF
-
-DEPLOYED_COMMIT="$(remote_bash <<EOF
-if [ -f "$REMOTE_REPO_DIR/.deploy-commit" ]; then
-  cat "$REMOTE_REPO_DIR/.deploy-commit"
-fi
-EOF
-)"
-
-if [[ -n "$DEPLOYED_COMMIT" ]]; then
-  echo "Deployed now:  ${DEPLOYED_COMMIT:0:7}"
-else
-  echo "Deployed now:  unknown"
-fi
-
-remote_bash <<EOF
-mkdir -p $(printf "%q " "$REMOTE_REPO_DIR")
-mkdir -p $(printf "%q " "$REMOTE_REPO_DIR/utils" "$REMOTE_REPO_DIR/cogs" "$REMOTE_REPO_DIR/tests" "$REMOTE_REPO_DIR/assets" "$REMOTE_REPO_DIR/scripts" "$REMOTE_REPO_DIR/media")
-EOF
-
-for file in "${REPO_FILES[@]}"; do
-  remote_copy "$PROJECT_ROOT/$file" "$REMOTE_REPO_DIR/"
-done
-
-for dir in "${REPO_DIRS[@]}"; do
-  remote_copy "$PROJECT_ROOT/$dir" "$REMOTE_REPO_DIR/" true
-done
-
-remote_bash <<EOF
-printf '%s\n' "$LOCAL_COMMIT" > "$REMOTE_REPO_DIR/.deploy-commit"
-find "$REMOTE_REPO_DIR" -type d -exec chmod g+rws {} + 2>/dev/null || true
-find "$REMOTE_REPO_DIR" -type f -exec chmod g+rw {} + 2>/dev/null || true
-find "$REMOTE_REPO_DIR" \( -type d -name '__pycache__' -o -type d -name '.pytest_cache' -o -type d -name 'pytest-cache-files-*' -o -type d -name '._*' \) -prune -exec rm -rf {} + 2>/dev/null || true
-find "$REMOTE_REPO_DIR" -type f \( -name '._*' -o -name '.DS_Store' -o -name '*.pyc' -o -name '*.pyo' \) -delete 2>/dev/null || true
-sudo systemctl restart tinki-bot
-sleep 3
-sudo systemctl status tinki-bot --no-pager
-EOF
+remote_ssh "rm -rf $(printf '%q' "$remote_tmp")" || true
+exit "$status"

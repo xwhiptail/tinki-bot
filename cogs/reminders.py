@@ -88,7 +88,7 @@ class Reminders(commands.Cog):
                     if not reminders:
                         await ctx.send(f"{ctx.author.mention}, you have no reminders set.")
                         return
-                    now = datetime.utcnow()
+                    now = datetime.now(timezone.utc).replace(tzinfo=None)
                     upcoming = [r for r in reminders if datetime.strptime(r[1], '%Y-%m-%d %H:%M:%S') > now]
                     missed = [r for r in reminders if r not in upcoming]
                     if upcoming:
@@ -129,7 +129,7 @@ class Reminders(commands.Cog):
                         key = time_units[unit]
                         factor = 30 if unit == "month" else (365 if unit == "year" else 1)
                         delta_args[key] = delta_args.get(key, 0) + int(qty) * factor
-                    reminder_time = datetime.utcnow() + timedelta(**delta_args)
+                    reminder_time = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(**delta_args)
                 else:
                     for fmt in ["%I:%M%p %Y-%m-%d", "%I:%M%p %m-%d-%Y", "%I:%M %Y-%m-%d"]:
                         try:

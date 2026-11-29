@@ -30,7 +30,9 @@ if ($localCommit -ne $githubCommit) {
     throw "Local HEAD does not match GitHub main. Pull/push first so deploy matches GitHub."
 }
 
-$repoFiles = @(
+# Everything a release ships. Built from the commit with `git archive`, so
+# uncommitted local edits are never deployed.
+$releasePaths = @(
     "deploy-ec2.sh",
     "deploy-ec2.ps1",
     "tinki-bot.py",
@@ -42,32 +44,15 @@ $repoFiles = @(
     "requirements.txt",
     "pytest.ini",
     ".env.example",
-    ".gitignore"
+    ".gitignore",
+    "utils",
+    "cogs",
+    "tests",
+    "scripts",
+    "media"
 )
 
-$repoDirs = @("utils", "cogs", "tests", "scripts", "media")
-
-Invoke-RemoteBash -Config $config -Script @"
-set -e
-ts=`$(date +%Y%m%d_%H%M%S)
-backup_dir=/opt/apps/tinki-bot/backup
-mkdir -p "`$backup_dir"
-if [ -f $($config.RemoteRepoDir)/tinki-bot.py ]; then
-  cp $($config.RemoteRepoDir)/tinki-bot.py $($config.RemoteRepoDir)/tinki-bot.py.backup_`$ts
-fi
-if [ -d $($config.RemoteDataDir) ]; then
-  sudo tar -czf "`$backup_dir"/data_backup_`$ts.tar.gz -C /opt/apps/tinki-bot data
-  sudo chmod 600 "`$backup_dir"/data_backup_`$ts.tar.gz
-fi
-ls -1t $($config.RemoteRepoDir)/tinki-bot.py.backup_* 2>/dev/null | tail -n +4 | xargs -r rm --
-ls -1t "`$backup_dir"/data_backup_*.tar.gz 2>/dev/null | tail -n +4 | xargs -r sudo rm --
-"@
-
-$deployedCommitRaw = Invoke-RemoteBash -Config $config -CaptureOutput -Script @"
-if [ -f $($config.RemoteRepoDir)/.deploy-commit ]; then
-  cat $($config.RemoteRepoDir)/.deploy-commit
-fi
-"@
+$deployedCommitRaw = Invoke-RemoteBash -Config $config -CaptureOutput -Script "cat $($config.RemoteRepoDir)/.deploy-commit 2>/dev/null || true"
 $deployedCommit = ""
 if ($null -ne $deployedCommitRaw) {
     $deployedCommit = [string]::Concat($deployedCommitRaw).Trim()
@@ -78,26 +63,32 @@ if ($deployedCommit) {
     Write-Host "Deployed now:  unknown"
 }
 
-# Create remote subdirectories
-Invoke-RemoteBash -Config $config -Script ("mkdir -p " + (($repoDirs | ForEach-Object { "$($config.RemoteRepoDir)/$_" }) -join " "))
+$workDir = Join-Path ([System.IO.Path]::GetTempPath()) ("tinki-release-" + [guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Path $workDir | Out-Null
+try {
+    $archivePath = Join-Path $workDir "release.tar.gz"
+    $releaseScriptPath = Join-Path $workDir "remote-release.sh"
+    & git -C $projectRoot archive --format=tar.gz -o $archivePath $localCommit -- @releasePaths
+    if ($LASTEXITCODE -ne 0) { throw "git archive failed." }
+    $releaseScript = (& git -C $projectRoot show "${localCommit}:scripts/remote-release.sh") -join "`n"
+    if ($LASTEXITCODE -ne 0) { throw "Unable to read scripts/remote-release.sh at $localCommit." }
+    [System.IO.File]::WriteAllText($releaseScriptPath, $releaseScript + "`n", (New-Object System.Text.UTF8Encoding $false))
 
-foreach ($file in $repoFiles) {
-    $localPath = Join-Path $projectRoot $file
-    Copy-ToRemote -Config $config -LocalPath $localPath -RemotePath "$($config.RemoteRepoDir)/"
+    $remoteTmp = ([string]::Concat((Invoke-RemoteBash -Config $config -CaptureOutput -Script "mktemp -d"))).Trim()
+    if (-not $remoteTmp) { throw "Unable to create a remote temp directory." }
+
+    foreach ($localPath in @($archivePath, $releaseScriptPath)) {
+        & $config.Pscp -batch -q -i $config.KeyPath $localPath "$($config.User)@$($config.ServerHost):$remoteTmp/"
+        if ($LASTEXITCODE -ne 0) { throw "Copy to remote failed for '$localPath'." }
+    }
+
+    # Stages, tests, swaps, restarts, verifies, and rolls back on failure.
+    # See scripts/remote-release.sh.
+    try {
+        Invoke-RemoteBash -Config $config -Script "bash '$remoteTmp/remote-release.sh' '$remoteTmp/release.tar.gz' '$localCommit'"
+    } finally {
+        Invoke-RemoteBash -Config $config -Script "rm -rf '$remoteTmp'"
+    }
+} finally {
+    Remove-Item -Recurse -Force $workDir -ErrorAction SilentlyContinue
 }
-
-foreach ($dir in $repoDirs) {
-    $localDir = Join-Path $projectRoot $dir
-    Copy-ToRemote -Config $config -LocalPath $localDir -RemotePath "$($config.RemoteRepoDir)/" -Recursive
-}
-
-Invoke-RemoteBash -Config $config -Script @"
-printf '%s\n' '$localCommit' > $($config.RemoteRepoDir)/.deploy-commit
-find $($config.RemoteRepoDir) -type d -exec chmod g+rws {} + 2>/dev/null || true
-find $($config.RemoteRepoDir) -type f -exec chmod g+rw {} + 2>/dev/null || true
-find $($config.RemoteRepoDir) \( -type d -name '__pycache__' -o -type d -name '.pytest_cache' -o -type d -name 'pytest-cache-files-*' \) -prune -exec rm -rf {} +
-find $($config.RemoteRepoDir) -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete
-sudo systemctl restart tinki-bot
-sleep 3
-sudo systemctl status tinki-bot --no-pager
-"@

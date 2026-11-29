@@ -467,7 +467,7 @@ class Emotes(commands.Cog):
                 if animated_file is not None:
                     return SevenTvBrowserPreview(file=animated_file)
             except Exception:
-                pass
+                logging.warning("Animated 7TV preview failed; using static preview", exc_info=True)
             return SevenTvBrowserPreview(
                 file=self._build_static_7tv_browser_file(previews, selected_index),
                 notice=EMOTE_BROWSER_ANIMATED_FALLBACK_NOTICE,
@@ -552,7 +552,7 @@ class Emotes(commands.Cog):
                     ext_cache[emote.host_url] = ext
                     return ext
         except Exception:
-            pass
+            logging.debug("7TV preview type check failed for %s", emote.host_url, exc_info=True)
         ext_cache[emote.host_url] = "png"
         return "png"
 

@@ -152,8 +152,10 @@ class Bowling(commands.Cog):
                 await confirm_msg.clear_reactions()
             except (discord.Forbidden, discord.HTTPException):
                 pass
-        except Exception:
-            # Timeout (or any other error) — just remove the ❌ reaction silently
+        except Exception as exc:
+            # Timeout is the normal path; anything else (e.g. a failed save) gets logged.
+            if not isinstance(exc, asyncio.TimeoutError):
+                logging.exception("Bowling undo window failed")
             try:
                 await confirm_msg.remove_reaction('❌', confirm_msg.guild.me)
             except (discord.Forbidden, discord.HTTPException, AttributeError):

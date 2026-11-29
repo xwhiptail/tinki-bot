@@ -1,5 +1,7 @@
+import asyncio
 import html
 import json
+import logging
 import random
 import re
 from typing import Optional
@@ -162,7 +164,7 @@ class Uma(commands.Cog):
 
                         return random.choice(items)['images']['original']['url']
         except Exception:
-            pass
+            logging.warning("Uma GIF lookup failed", exc_info=True)
         return None
 
     @staticmethod
@@ -295,7 +297,9 @@ class Uma(commands.Cog):
 
         try:
             await self.bot.wait_for('reaction_add', timeout=UMA_REPULL_TIMEOUT, check=check)
-        except Exception:
+        except Exception as exc:
+            if not isinstance(exc, asyncio.TimeoutError):
+                logging.exception("Uma repull wait failed")
             try:
                 await result_message.remove_reaction(UMA_REPULL_EMOJI, ctx.bot.user)
             except (discord.Forbidden, discord.HTTPException, AttributeError):

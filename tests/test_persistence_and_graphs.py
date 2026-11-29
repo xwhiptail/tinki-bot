@@ -79,3 +79,21 @@ def test_tracking_cumulative_graph_renders_png(tmp_path, monkeypatch):
     data = [{"timestamp": (datetime(2024, 1, 1) + timedelta(days=i)).isoformat()} for i in range(5)]
     path = cog._build_cumulative_graph(data, "Test", "Date", datetime(2023, 12, 1), "cumulative.png")
     _assert_png(path)
+
+
+@pytest.mark.parametrize("error, logged", [(TimeoutError(), False), (RuntimeError("save failed"), True)])
+async def test_bowling_undo_window_logs_only_unexpected_errors(error, logged, caplog):
+    from unittest.mock import AsyncMock, MagicMock
+    from cogs.bowling import Bowling
+
+    cog = Bowling.__new__(Bowling)
+    cog.bot = MagicMock()
+    cog.bot.wait_for = AsyncMock(side_effect=error)
+    confirm_msg = MagicMock()
+    confirm_msg.remove_reaction = AsyncMock()
+
+    with caplog.at_level("ERROR"):
+        await cog._undo_window(confirm_msg, (150, datetime.now(timezone.utc)))
+
+    confirm_msg.remove_reaction.assert_awaited_once()
+    assert ("Bowling undo window failed" in caplog.text) is logged

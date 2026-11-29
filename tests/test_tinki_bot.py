@@ -5837,9 +5837,9 @@ class TestReminderCommands(TestReminderHelpers):
         ctx.send.assert_awaited_once_with("<@123>, you have no reminders set.")
 
     async def test_remindme_lists_upcoming_and_past(self):
-        from datetime import datetime, timedelta
+        from datetime import datetime, timedelta, timezone
 
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
         upcoming = (now + timedelta(minutes=10)).strftime('%Y-%m-%d %H:%M:%S')
         past = (now - timedelta(minutes=5)).strftime('%Y-%m-%d %H:%M:%S')
         conn = self._connect()
@@ -6130,42 +6130,39 @@ remote_copy "{source_file}" "/remote/repo/"
 
 
 class TestDeployScripts:
-    def test_shell_deploy_uploads_deploy_helpers(self):
-        script = (Path(__file__).resolve().parent.parent / "deploy-ec2.sh").read_text(encoding="utf-8")
+    ROOT = Path(__file__).resolve().parent.parent
 
-        assert '"deploy-ec2.sh"' in script
-        assert '"deploy-ec2.ps1"' in script
-
-    def test_shell_deploy_normalizes_repo_permissions_for_service_user(self):
-        script = (Path(__file__).resolve().parent.parent / "deploy-ec2.sh").read_text(encoding="utf-8")
-
-        assert "chmod g+rws" in script
-        assert "chmod g+rw" in script
-        assert ".deploy-commit" in script
-
-    def test_powershell_deploy_uploads_deploy_helpers(self):
-        script = (Path(__file__).resolve().parent.parent / "deploy-ec2.ps1").read_text(encoding="utf-8")
-
-        assert '"deploy-ec2.sh"' in script
-        assert '"deploy-ec2.ps1"' in script
-
-    def test_powershell_deploy_normalizes_repo_permissions_for_service_user(self):
-        script = (Path(__file__).resolve().parent.parent / "deploy-ec2.ps1").read_text(encoding="utf-8")
-
-        assert "chmod g+rws" in script
-        assert "chmod g+rw" in script
-        assert ".deploy-commit" in script
+    def _read(self, name):
+        return (self.ROOT / name).read_text(encoding="utf-8")
 
     @pytest.mark.parametrize("name", ["deploy-ec2.sh", "deploy-ec2.ps1"])
-    def test_deploy_data_snapshot_reads_service_only_files_and_stays_private(self, name):
+    def test_deploy_ships_the_committed_release_including_deploy_helpers(self, name):
+        script = self._read(name)
+
+        assert '"deploy-ec2.sh"' in script
+        assert '"deploy-ec2.ps1"' in script
+        assert "archive --format=tar.gz" in script
+        assert ":scripts/remote-release.sh" in script
+        assert "remote-release.sh' '" in script or 'remote-release.sh") $(printf' in script
+        # Live code is only replaced by the release script, never copied over in place.
+        assert "systemctl restart" not in script
+
+    def test_release_script_normalizes_permissions_for_service_user(self):
+        script = self._read("scripts/remote-release.sh")
+
+        assert "chmod 2775" in script
+        assert "chmod g+rws" in script
+        assert "chmod g+rw" in script
+        assert ".deploy-commit" in script
+
+    def test_release_script_data_snapshot_reads_service_only_files_and_stays_private(self):
         # data/ holds 0600 files owned by the service user (e.g. ai_spend.sqlite3);
         # a plain tar as the deploy user aborts the whole deploy.
-        script = (Path(__file__).resolve().parent.parent / name).read_text(encoding="utf-8")
+        script = self._read("scripts/remote-release.sh")
 
-        assert "sudo tar -czf" in script
-        assert "  tar -czf" not in script.replace("sudo tar -czf", "")
-        assert "sudo chmod 600" in script
-        assert "data_backup_*.tar.gz 2>/dev/null | tail -n +4 | xargs -r sudo rm --" in script
+        assert 'priv tar -czf "$BACKUP/data_backup_$ts.tar.gz"' in script
+        assert 'priv chmod 600 "$BACKUP/data_backup_$ts.tar.gz"' in script
+        assert 'keep_newest "$BACKUP"/data_backup_*.tar.gz' in script
 
 
 class TestWarningConfig:
