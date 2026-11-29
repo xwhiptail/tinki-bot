@@ -90,10 +90,13 @@ if [ -f "$REMOTE_REPO_DIR/tinki-bot.py" ]; then
   cp "$REMOTE_REPO_DIR/tinki-bot.py" "$REMOTE_REPO_DIR/tinki-bot.py.backup_\$ts"
 fi
 if [ -d "$REMOTE_DATA_DIR" ]; then
-  tar -czf "\$backup_dir/data_backup_\$ts.tar.gz" -C /opt/apps/tinki-bot data
+  # sudo: data/ can hold service-only (0600) files the deploy user cannot read.
+  # The snapshot contains private runtime data, so keep it root-only.
+  sudo tar -czf "\$backup_dir/data_backup_\$ts.tar.gz" -C /opt/apps/tinki-bot data
+  sudo chmod 600 "\$backup_dir/data_backup_\$ts.tar.gz"
 fi
 ls -1t "$REMOTE_REPO_DIR"/tinki-bot.py.backup_* 2>/dev/null | tail -n +4 | xargs -r rm --
-ls -1t "\$backup_dir"/data_backup_*.tar.gz 2>/dev/null | tail -n +4 | xargs -r rm --
+ls -1t "\$backup_dir"/data_backup_*.tar.gz 2>/dev/null | tail -n +4 | xargs -r sudo rm --
 EOF
 
 DEPLOYED_COMMIT="$(remote_bash <<EOF

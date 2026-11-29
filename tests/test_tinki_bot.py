@@ -6156,6 +6156,17 @@ class TestDeployScripts:
         assert "chmod g+rw" in script
         assert ".deploy-commit" in script
 
+    @pytest.mark.parametrize("name", ["deploy-ec2.sh", "deploy-ec2.ps1"])
+    def test_deploy_data_snapshot_reads_service_only_files_and_stays_private(self, name):
+        # data/ holds 0600 files owned by the service user (e.g. ai_spend.sqlite3);
+        # a plain tar as the deploy user aborts the whole deploy.
+        script = (Path(__file__).resolve().parent.parent / name).read_text(encoding="utf-8")
+
+        assert "sudo tar -czf" in script
+        assert "  tar -czf" not in script.replace("sudo tar -czf", "")
+        assert "sudo chmod 600" in script
+        assert "data_backup_*.tar.gz 2>/dev/null | tail -n +4 | xargs -r sudo rm --" in script
+
 
 class TestWarningConfig:
     def test_requirements_include_fuzzywuzzy_speedup(self):

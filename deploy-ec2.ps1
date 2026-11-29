@@ -56,10 +56,11 @@ if [ -f $($config.RemoteRepoDir)/tinki-bot.py ]; then
   cp $($config.RemoteRepoDir)/tinki-bot.py $($config.RemoteRepoDir)/tinki-bot.py.backup_`$ts
 fi
 if [ -d $($config.RemoteDataDir) ]; then
-  tar -czf "`$backup_dir"/data_backup_`$ts.tar.gz -C /opt/apps/tinki-bot data
+  sudo tar -czf "`$backup_dir"/data_backup_`$ts.tar.gz -C /opt/apps/tinki-bot data
+  sudo chmod 600 "`$backup_dir"/data_backup_`$ts.tar.gz
 fi
 ls -1t $($config.RemoteRepoDir)/tinki-bot.py.backup_* 2>/dev/null | tail -n +4 | xargs -r rm --
-ls -1t "`$backup_dir"/data_backup_*.tar.gz 2>/dev/null | tail -n +4 | xargs -r rm --
+ls -1t "`$backup_dir"/data_backup_*.tar.gz 2>/dev/null | tail -n +4 | xargs -r sudo rm --
 "@
 
 $deployedCommitRaw = Invoke-RemoteBash -Config $config -CaptureOutput -Script @"
