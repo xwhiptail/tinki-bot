@@ -2,6 +2,7 @@ import json
 from discord.ext import commands
 
 from config import PERSONA_FILE, CONVERSATION_FILE
+from utils.atomic_json import write_json_atomic
 
 
 class Personas(commands.Cog):
@@ -23,8 +24,7 @@ class Personas(commands.Cog):
             self.personas = {}
 
     def save_personas(self):
-        with open(PERSONA_FILE, 'w') as f:
-            json.dump(self.personas, f, ensure_ascii=False, indent=4)
+        write_json_atomic(PERSONA_FILE, self.personas, ensure_ascii=False, indent=4)
 
     def _load_conversations(self):
         try:
@@ -34,8 +34,7 @@ class Personas(commands.Cog):
             self.conversations = {}
 
     def save_conversations(self):
-        with open(CONVERSATION_FILE, 'w') as f:
-            json.dump(self.conversations, f, ensure_ascii=False, indent=4)
+        write_json_atomic(CONVERSATION_FILE, self.conversations, ensure_ascii=False, indent=4)
 
     def update_conversation(self, user_id, persona, user_message, bot_response):
         user_convos = self.conversations.setdefault(str(user_id), {})

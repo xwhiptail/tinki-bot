@@ -27,6 +27,7 @@ from config import (
     UMA_SSR_RATE,
 )
 from utils.openai_helpers import get_openai_client
+from utils.atomic_json import write_json_atomic
 
 META_IMAGE_PATTERNS = (
     re.compile(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']', re.IGNORECASE),
@@ -60,8 +61,7 @@ class Uma(commands.Cog):
             return {}
 
     def save_pity(self, data: dict):
-        with open(self.pity_file, 'w') as f:
-            json.dump(data, f, indent=2)
+        write_json_atomic(self.pity_file, data, indent=2)
 
     def _single_pull(self, pity: int) -> tuple:
         """Return (rarity, name, new_pity). Forces SSR at cap."""

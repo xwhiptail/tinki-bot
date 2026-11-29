@@ -3,7 +3,7 @@ import json
 import logging
 from pathlib import Path
 import matplotlib.dates as mdates
-import matplotlib.pyplot as plt
+from matplotlib.figure import Figure
 import numpy as np
 import seaborn as sns
 import discord
@@ -12,6 +12,7 @@ from discord.ext import commands
 from scipy.stats import linregress
 
 from config import BASE_DIR, SCORES_FILE, DATA_DIR, SCORE_PATTERN, USER_CATE_ID, user_matches
+from utils.atomic_json import write_json_atomic
 
 BOWLING_SCORE_EMOJI = "\U0001f3b3"
 BOWLING_UNDO_EMOJI = "\u274c"
@@ -20,6 +21,40 @@ LEGACY_SCORES_FILES = (
     BASE_DIR / "scores.json",
     BASE_DIR.parent / "scores.json",
 )
+
+
+# Rendering runs in a worker thread (asyncio.to_thread), so it uses Figure
+# objects rather than pyplot's shared global state.
+def render_scores_graph(scores, path):
+    dates = [s[1] for s in scores]
+    vals = [s[0] for s in scores]
+    fig = Figure()
+    ax = fig.subplots()
+    ax.scatter(dates, vals, color='blue', label='Scores')
+    x = np.array([d.timestamp() for d in dates])
+    y = np.array(vals)
+    slope, intercept, r_value, *_ = linregress(x, y)
+    ax.plot(dates, intercept + slope * x, color='red', label=f'Trendline (R={r_value:.2f})')
+    ax.set_title("Jun's Bowling Scores Over Time")
+    ax.set_xlabel('Date (MM-DD-YY)')
+    ax.set_ylabel('Score')
+    ax.legend()
+    fig.tight_layout()
+    ax.xaxis.set_major_formatter(mdates.DateFormatter('%m-%d-%Y'))
+    ax.xaxis.set_major_locator(mdates.MonthLocator())
+    fig.autofmt_xdate()
+    fig.savefig(path)
+
+
+def render_distribution_graph(vals, path):
+    fig = Figure(figsize=(10, 6))
+    ax = fig.subplots()
+    sns.histplot(vals, bins=30, kde=True, color='blue', ax=ax)
+    ax.set_title("Distribution of Jun's Bowling Scores")
+    ax.set_xlabel('Score')
+    ax.set_ylabel('Frequency')
+    fig.tight_layout()
+    fig.savefig(path)
 
 
 class Bowling(commands.Cog):
@@ -63,8 +98,7 @@ class Bowling(commands.Cog):
                 self.scores[i] = (score, ts.replace(tzinfo=timezone.utc))
         unique = list({(s, t.isoformat()): (s, t) for s, t in self.scores}.values())
         unique.sort(key=lambda x: x[1])
-        with open(SCORES_FILE, 'w', encoding='utf-8') as f:
-            json.dump([(s, t.isoformat()) for s, t in unique], f)
+        write_json_atomic(SCORES_FILE, [(s, t.isoformat()) for s, t in unique])
 
     @commands.Cog.listener()
     async def on_message(self, message):
@@ -210,40 +244,16 @@ class Bowling(commands.Cog):
     @commands.command(name='bowlinggraph')
     async def graph_scores(self, ctx):
         try:
-            dates = [s[1] for s in self.scores]
-            vals = [s[0] for s in self.scores]
-            plt.scatter(dates, vals, color='blue', label='Scores')
-            x = np.array([d.timestamp() for d in dates])
-            y = np.array(vals)
-            slope, intercept, r_value, *_ = linregress(x, y)
-            plt.plot(dates, intercept + slope * x, color='red', label=f'Trendline (R={r_value:.2f})')
-            plt.title("Jun's Bowling Scores Over Time")
-            plt.xlabel('Date (MM-DD-YY)')
-            plt.ylabel('Score')
-            plt.legend()
-            plt.tight_layout()
-            plt.gca().xaxis.set_major_formatter(mdates.DateFormatter('%m-%d-%Y'))
-            plt.gca().xaxis.set_major_locator(mdates.MonthLocator())
-            plt.gcf().autofmt_xdate()
             path = str(DATA_DIR / "scores_graph.png")
-            plt.savefig(path)
-            plt.close()
+            await asyncio.to_thread(render_scores_graph, list(self.scores), path)
             await ctx.send(file=discord.File(path))
         except Exception as e:
             await ctx.send(f"Error generating graph: {e}")
 
     @commands.command(name='bowlingdistgraph')
     async def distribution_graph(self, ctx):
-        vals = [s[0] for s in self.scores]
-        plt.figure(figsize=(10, 6))
-        sns.histplot(vals, bins=30, kde=True, color='blue')
-        plt.title("Distribution of Jun's Bowling Scores")
-        plt.xlabel('Score')
-        plt.ylabel('Frequency')
-        plt.tight_layout()
         path = str(DATA_DIR / "distribution_graph.png")
-        plt.savefig(path)
-        plt.close()
+        await asyncio.to_thread(render_distribution_graph, [s[0] for s in self.scores], path)
         await ctx.send(file=discord.File(path))
 
 

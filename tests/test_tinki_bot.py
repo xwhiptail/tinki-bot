@@ -451,11 +451,11 @@ def _build_command_smoke_cases(tmp_path, monkeypatch):
             elif command_name == "add":
                 await cog.add_score.callback(cog, ctx, 123, timestamp_str="2026-01-03 00:00:00")
             elif command_name == "bowlinggraph":
-                stack.enter_context(patch("cogs.bowling.plt.savefig"))
+                stack.enter_context(patch("cogs.bowling.Figure.savefig"))
                 stack.enter_context(patch("cogs.bowling.discord.File", return_value="graph-file"))
                 await cog.graph_scores.callback(cog, ctx)
             elif command_name == "bowlingdistgraph":
-                stack.enter_context(patch("cogs.bowling.plt.savefig"))
+                stack.enter_context(patch("cogs.bowling.Figure.savefig"))
                 stack.enter_context(patch("cogs.bowling.discord.File", return_value="dist-file"))
                 await cog.distribution_graph.callback(cog, ctx)
         assert ctx.send.await_count >= 1
@@ -5033,7 +5033,7 @@ class TestBowlingMessageAndCommands:
         ]
         ctx = make_ctx()
 
-        with patch("cogs.bowling.plt.savefig"), patch("cogs.bowling.discord.File", return_value="graph-file"):
+        with patch("cogs.bowling.Figure.savefig"), patch("cogs.bowling.discord.File", return_value="graph-file"):
             await self.cog.graph_scores.callback(self.cog, ctx)
 
         ctx.send.assert_awaited_once_with(file="graph-file")
@@ -5042,7 +5042,7 @@ class TestBowlingMessageAndCommands:
         self.cog.scores[:] = [(100, "a"), (150, "b"), (130, "c")]
         ctx = make_ctx()
 
-        with patch("cogs.bowling.plt.savefig"), patch("cogs.bowling.discord.File", return_value="dist-file"):
+        with patch("cogs.bowling.Figure.savefig"), patch("cogs.bowling.discord.File", return_value="dist-file"):
             await self.cog.distribution_graph.callback(self.cog, ctx)
 
         ctx.send.assert_awaited_once_with(file="dist-file")

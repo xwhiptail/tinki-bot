@@ -20,6 +20,7 @@ Local workspace:
 - `HANDOFF.md` - shared Codex/Claude resume file
 - `assets/branding/` - avatar, banner, and branding assets (repo-only, not deployed)
 - `media/` - runtime media the bot uploads (deployed, e.g. `pooh-67.gif`)
+- `deploy-ec2.sh` - macOS/Linux deploy helper (primary on this machine)
 - `deploy-ec2.ps1` - Windows deploy helper
 - `scripts/remote-common.ps1` - shared PowerShell helpers for PuTTY + remote bash
 - `scripts/Run-RemotePytest.ps1` - stable wrapper for host-side pytest
@@ -38,14 +39,17 @@ Production server:
 
 ## Deployment Notes
 
-Preferred deploy flow from this Windows machine:
+Preferred deploy flow from the Mac:
 
-```powershell
-cd i:\botserver\tinki-bot
-.\deploy-ec2.ps1
+```bash
+./deploy-ec2.sh                 # full release of committed files
+./deploy-ec2.sh --ai-only       # AI listener + helpers only (fixed file list; needs TINKI_EC2_INSTANCE_ID)
+./deploy-ec2.sh --models-only   # OpenAI model files only (needs TINKI_EC2_INSTANCE_ID)
 ```
 
-Local deploy host configuration should live in `deploy-ec2.local.ps1` or the `TINKI_EC2_HOST` environment variable, not in committed repo files.
+From Windows, the equivalent is `.\deploy-ec2.ps1`.
+
+Local deploy host configuration should live in `deploy-ec2.local.sh` / `deploy-ec2.local.ps1` or the `TINKI_EC2_HOST` environment variable, not in committed repo files. New modules only reach the host through a full deploy; `--ai-only` and `--models-only` ship a fixed file list.
 
 The deploy script:
 
@@ -71,6 +75,18 @@ utils/
   url_rewriter.py     rewrite_social_urls
   openai_helpers.py   get_openai_client, gpt_wrap_fact, fetch_openai_balance
   selftests.py        run_url_selftests, run_calculate_selftests, run_letter_count_selftests
+  atomic_json.py      write_json_atomic - crash-safe JSON saves used by every cog
+  ai_brain.py         intent classification, keyword extraction, user fact memory
+  bot_insight.py      maybe_bot_insight_reply - questions about the bot itself
+  channel_history.py  bounded on-demand channel history search (historian)
+  current_awareness.py current time/news/web context for AI replies
+  link_context.py     public link fetching and summaries for AI replies
+  troubleshooting_context.py  recent-message context for computer-help requests
+  redacted_files.py   TINKILEAKS redacted-document PNG renderer
+  aws_costs.py        AWS cost summary for admin commands
+  infra_monitoring.py host metrics, CloudWatch alarms, budget definitions
+  runtime_bootstrap.py venv/permission setup and optional speedups at startup
+  warning_filters.py  third-party warning suppression
 cogs/
   bowling.py          Bowling cog - score data + commands + on_message score detection
   uma.py              Uma cog - gacha, pity, race, uma assign
@@ -78,7 +94,9 @@ cogs/
   reminders.py        Reminders cog - sqlite DB + commands + check_reminders loop
   emotes.py           Emotes cog - $ commands, !emote, !allemotes, spinny grinding
   tracking.py         Tracking cog - sus/explode/spinny tracking + graph commands
-  ai.py               AI cog - @mention handler and reaction replies
+  ai.py               AI cog - @mention handler, reaction replies, troubleshooting sessions, TINKILEAKS
+  historian.py        Historian cog - addressed channel history / recap questions
+  muse.py             Muse cog - mirrors the Muse notes mailbox into #muse
   utility.py          Utility cog - cat, dog, gif, roulette, purge, retired server stubs
   admin.py            Admin cog - restart, deploy, runtests, testurls, startup diagnostics
   url_filter.py       URLFilter cog - URL rewrites and Twitch clip embed fix
@@ -90,9 +108,9 @@ cogs/
 - AI mention handler: in `cogs/ai.py`. Strips `<@ID>` and `<@!ID>` variants. Falls through to OpenAI if no pure-function handler matches. Accesses persona data via `bot.cogs['Personas']`.
 - Pure function handlers (deterministic, no GPT): `utils/calculator.py` -> `maybe_calculate_reply`, `utils/letter_counter.py` -> `maybe_count_letter_reply`. Both return a bare fact string; `gpt_wrap_fact` wraps it with personality using assistant prefill to prevent prompt leakage.
 - URL rewriting: `utils/url_rewriter.py` -> `rewrite_social_urls`. Triggered by `cogs/url_filter.py` on_message listener.
-- Graph PNGs: all saved to `DATA_DIR`, not the repo working directory.
+- Graph PNGs: all saved to `DATA_DIR`, not the repo working directory. Rendering runs in `asyncio.to_thread` so it does not block the event loop; use matplotlib `Figure` objects there, never `pyplot` (its global state is not thread-safe).
 - Uma Musume gacha: in `cogs/uma.py`. Pity stored in `cog.pity_file` (default `data/uma_pity.json`). SSR 3%, SR 18.75%, R 78.25%, hard pity at 200 pulls.
-- Cog data: each cog loads its own persistent data in `cog_load()` and exposes `_save()` helpers. No global mutable state.
+- Cog data: each cog loads its own persistent data in `cog_load()` and exposes `_save()` helpers. No global mutable state. Save JSON with `utils.atomic_json.write_json_atomic` (temp file + fsync + `os.replace`) so a crash mid-write cannot corrupt data.
 
 ## Tests
 
@@ -100,7 +118,7 @@ cogs/
 pytest
 ```
 
-67 tests in `tests/test_tinki_bot.py`. Tests import directly from `utils/` modules and instantiate cog classes without a live Discord connection. `_wire_cog(cog)` sets `cmd.cog` on each `Command` so direct method calls work in tests.
+About 660 tests across `tests/` (most in `tests/test_tinki_bot.py`). Use `.venv/bin/python -m pytest` locally. Tests import directly from `utils/` modules and instantiate cog classes without a live Discord connection. `_wire_cog(cog)` sets `cmd.cog` on each `Command` so direct method calls work in tests.
 
 Startup diagnostics in `cogs/admin.py` also run `pytest -q` and post the result to `#bot-test` with the other startup self-tests. `pytest.ini` disables the cache provider so Windows cache-path noise does not pollute deploy or startup output.
 

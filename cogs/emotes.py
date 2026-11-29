@@ -17,6 +17,7 @@ from fuzzywuzzy import process
 from PIL import Image, ImageDraw, ImageSequence
 
 from config import GRINDING_STATE_FILE, STICKER_SPINNY, USER_WHIPTAIL_ID, user_matches
+from utils.atomic_json import write_json_atomic
 
 EMOTE_SUGGESTION_DISMISS_EMOJI = "\u274c"
 EMOTE_BROWSER_MORE_EMOJI = "\U0001f4c4"
@@ -296,8 +297,7 @@ class Emotes(commands.Cog):
             return {}
 
     def _save_grinding_state(self):
-        with open(GRINDING_STATE_FILE, 'w') as f:
-            json.dump(self.sticker_users, f)
+        write_json_atomic(GRINDING_STATE_FILE, self.sticker_users)
 
     def _parse_emote_size(self, raw_size):
         if raw_size is None:

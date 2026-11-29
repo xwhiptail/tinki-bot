@@ -1,14 +1,16 @@
+import asyncio
 import json
 import re
 from datetime import datetime, timedelta, timezone
 
 import discord
 import matplotlib.dates as mdates
-import matplotlib.pyplot as plt
+from matplotlib.figure import Figure
 from discord.ext import commands
 
 from config import (DATA_DIR, EXPLODE_FILE, SPINNY_FILE, STICKER_SPINNY, SUS_FILE,
                     USER_LHEA_ID, USER_WHIPTAIL_ID, user_matches)
+from utils.atomic_json import write_json_atomic
 
 
 class Tracking(commands.Cog):
@@ -29,8 +31,7 @@ class Tracking(commands.Cog):
             self.sus_and_sticker_usage = []
 
     def _save_sus(self):
-        with open(SUS_FILE, 'w') as f:
-            json.dump(self.sus_and_sticker_usage, f, indent=4, default=str)
+        write_json_atomic(SUS_FILE, self.sus_and_sticker_usage, indent=4, default=str)
 
     def _load_explode(self):
         try:
@@ -40,8 +41,7 @@ class Tracking(commands.Cog):
             self.explode = []
 
     def _save_explode(self):
-        with open(EXPLODE_FILE, 'w') as f:
-            json.dump(self.explode, f, indent=4, default=str)
+        write_json_atomic(EXPLODE_FILE, self.explode, indent=4, default=str)
 
     def _load_spinny(self):
         try:
@@ -51,8 +51,7 @@ class Tracking(commands.Cog):
             self.spinny = []
 
     def _save_spinny(self):
-        with open(SPINNY_FILE, 'w') as f:
-            json.dump(self.spinny, f, indent=4, default=str)
+        write_json_atomic(SPINNY_FILE, self.spinny, indent=4, default=str)
 
     def _make_entry(self, message):
         return {
@@ -100,19 +99,19 @@ class Tracking(commands.Cog):
             if timestamps[i] >= filtered_ts[-1]:
                 filtered_ts.append(timestamps[i])
                 filtered_counts.append(len(filtered_ts))
-        plt.figure(figsize=(15, 6))
-        plt.scatter(filtered_ts, filtered_counts)
-        plt.gca().xaxis.set_major_formatter(mdates.DateFormatter('%Y-%m'))
-        plt.gca().xaxis.set_major_locator(mdates.MonthLocator())
-        plt.xlim([start_date, max(filtered_ts) + timedelta(days=30)])
-        plt.grid(False)
-        plt.gcf().autofmt_xdate()
-        plt.xlabel('Date')
-        plt.ylabel('Cumulative Count')
-        plt.title(title)
+        fig = Figure(figsize=(15, 6))
+        ax = fig.subplots()
+        ax.scatter(filtered_ts, filtered_counts)
+        ax.xaxis.set_major_formatter(mdates.DateFormatter('%Y-%m'))
+        ax.xaxis.set_major_locator(mdates.MonthLocator())
+        ax.set_xlim([start_date, max(filtered_ts) + timedelta(days=30)])
+        ax.grid(False)
+        fig.autofmt_xdate()
+        ax.set_xlabel('Date')
+        ax.set_ylabel('Cumulative Count')
+        ax.set_title(title)
         path = str(DATA_DIR / filename)
-        plt.savefig(path)
-        plt.close()
+        fig.savefig(path)
         return path
 
     @staticmethod
@@ -128,8 +127,9 @@ class Tracking(commands.Cog):
     @commands.command(name='sussygraph')
     async def sussy_graph(self, ctx):
         try:
-            path = self._build_cumulative_graph(
-                self.sus_and_sticker_usage, 'Lhea "sus" Usage Over Time', 'Date',
+            path = await asyncio.to_thread(
+                self._build_cumulative_graph,
+                list(self.sus_and_sticker_usage), 'Lhea "sus" Usage Over Time', 'Date',
                 datetime(2020, 1, 1), 'sussy_usage_graph.png'
             )
             await ctx.send(file=discord.File(path))
@@ -149,8 +149,9 @@ class Tracking(commands.Cog):
     @commands.command(name='explodegraph')
     async def explode_graph(self, ctx):
         try:
-            path = self._build_cumulative_graph(
-                self.explode, "Whiptail's Explosions Over Time", 'Date',
+            path = await asyncio.to_thread(
+                self._build_cumulative_graph,
+                list(self.explode), "Whiptail's Explosions Over Time", 'Date',
                 datetime(2022, 4, 1), 'explode_usage_graph.png'
             )
             await ctx.send(file=discord.File(path))
@@ -164,8 +165,9 @@ class Tracking(commands.Cog):
     @commands.command(name='grindgraph')
     async def spinny_graph(self, ctx):
         try:
-            path = self._build_cumulative_graph(
-                self.spinny, 'Grinding Usage Over Time', 'Date',
+            path = await asyncio.to_thread(
+                self._build_cumulative_graph,
+                list(self.spinny), 'Grinding Usage Over Time', 'Date',
                 datetime(2021, 10, 1), 'spinny_usage_graph.png'
             )
             await ctx.send(file=discord.File(path))

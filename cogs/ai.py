@@ -39,6 +39,7 @@ from utils.troubleshooting_context import (
     is_pending_troubleshooting_answer, troubleshooting_target,
     source_channel_ids, validate_troubleshooting_reply,
 )
+from utils.atomic_json import write_json_atomic
 
 
 logger = logging.getLogger(__name__)
@@ -275,8 +276,7 @@ class AI(commands.Cog):
             return {"users": {}, "guilds": {}}
 
     def _save_ai_memory(self):
-        with self.memory_file.open('w', encoding='utf-8') as handle:
-            json.dump(self.ai_memory, handle, ensure_ascii=False, indent=2)
+        write_json_atomic(self.memory_file, self.ai_memory, ensure_ascii=False, indent=2)
 
     def _persona_state(self):
         personas_cog = self.bot.cogs.get('Personas')
