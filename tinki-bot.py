@@ -24,6 +24,7 @@ COGS = [
     'cogs.admin',
     'cogs.url_filter',
     'cogs.muse',
+    'cogs.studio_watch',
 ]
 
 
