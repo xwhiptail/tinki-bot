@@ -4,16 +4,16 @@ days later by asking.
 
 Checks every 15 minutes via the studio MCP (same `studio_status` tool Muse
 uses):
-  - Ollama reachable? When it dies, the Qwen director stops reviewing
-    unattended and nothing tells anyone. (It was down Nov 29 -> Dec 2.)
+  - Ollama reachable? This is the local model service, not a signal about
+    Gemini or whether the director is currently reviewing.
   - Studio MCP reachable at all? A transport failure means the studio PC
     or its tunnel is down.
 
 Alerts once per outage (state kept in DATA_DIR/studio_watch.json) and sends
-a "back up" note when it recovers. Nothing is posted while healthy, so a
-quiet bot means a healthy studio.
+a recovery note only after a successful check confirms it. Healthy polls
+are silent. Use !studiohealth to confirm what the watchdog can see.
 
-Setup (on the EC2 host, same .env Tinki already reads):
+Setup (in the environment the Tinki service already reads):
   STUDIO_MCP_TOKEN=<the studio MCP token - same one the Muse connector uses>
 
 Deploy: drop this file in cogs/, add 'cogs.studio_watch' to COGS in
@@ -34,12 +34,15 @@ from discord.ext import commands, tasks
 
 import config
 from config import CHANNEL_MUSE, USER_WHIPTAIL_ID, user_matches
+from utils.atomic_json import write_json_atomic
 
 log = logging.getLogger("discord.cogs.studio_watch")
 
 STUDIO_MCP_URL = "https://muse.tillnext.app/c/{token}/mcp"
 CHECK_SECONDS = 15 * 60
 HTTP_TIMEOUT_SECONDS = 45
+PROTOCOL_VERSION = "2025-11-25"
+SUPPORTED_VERSIONS = (PROTOCOL_VERSION, "2025-06-18", "2025-03-26")
 STATE_FILE = str(config.DATA_DIR / "studio_watch.json")
 OWNER_ONLY_MESSAGE = "You do not have permission to use this command."
 NOT_CONFIGURED_MESSAGE = (
@@ -64,11 +67,13 @@ def _parse_status(payload):
     try:
         text = payload["content"][0]["text"]
         status = json.loads(text)
+        if not isinstance(status, dict):
+            raise ValueError("expected a status object")
     except (KeyError, IndexError, TypeError, ValueError) as e:
         raise ValueError("studio_status returned an unreadable payload") from e
     ollama = status.get("ollama_models_loaded")
     return {
-        "ollama_down": ollama == "ollama not reachable",
+        "ollama_down": None if ollama is None else ollama == "ollama not reachable",
         "ollama": ollama,
         "blender_jobs": status.get("blender_jobs"),
         "free_ram_gb": status.get("free_ram_gb"),
@@ -82,8 +87,8 @@ def _summarize(check):
     if check.get("error"):
         lines.append(f"Studio MCP unreachable: {check['error']}")
     else:
-        ollama = "DOWN - director is not reviewing" if check["ollama_down"] else "up"
-        lines.append(f"Ollama: {ollama}")
+        ollama = {True: "unreachable", False: "reachable", None: "unknown"}
+        lines.append(f"Ollama (local models): {ollama[check['ollama_down']]}")
         lines.append(f"Blender jobs running: {check['blender_jobs']}")
         lines.append(f"Free RAM: {check['free_ram_gb']} GB")
         for stat in check["director_stats"]:
@@ -118,12 +123,13 @@ class StudioMcpClient:
         self._token = token
         self._session_id = None
         self._seq = 0
+        self._protocol_version = PROTOCOL_VERSION
 
     async def _post(self, session, body):
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
-            "MCP-Protocol-Version": "2025-11-25",
+            "MCP-Protocol-Version": self._protocol_version,
             "User-Agent": "Tinki-Studio-Watch/1.0",
         }
         if self._session_id:
@@ -134,17 +140,37 @@ class StudioMcpClient:
                                     allow_redirects=False) as resp:
                 if resp.status in (301, 302, 303, 307, 308):
                     raise StudioMcpError("endpoint redirected")
+                if "id" not in body and resp.status in (200, 202, 204):
+                    return None
                 if resp.status != 200:
                     raise StudioMcpError(f"HTTP {resp.status}")
                 if session_id := resp.headers.get("Mcp-Session-Id"):
                     self._session_id = session_id
                 if resp.content_type == "application/json":
-                    return await resp.json(content_type=None)
-                return await self._read_sse(resp, body.get("id"))
+                    message = await resp.json(content_type=None)
+                elif resp.content_type == "text/event-stream":
+                    message = await self._read_sse(resp, body["id"])
+                else:
+                    raise StudioMcpError("unexpected MCP response type")
+                return self._result(message, body["id"])
         except StudioMcpError:
             raise
         except (aiohttp.ClientError, asyncio.TimeoutError) as e:
             raise StudioMcpError(type(e).__name__) from None
+        except ValueError:
+            raise StudioMcpError("invalid MCP response") from None
+
+    @staticmethod
+    def _result(message, request_id):
+        if (not isinstance(message, dict) or message.get("jsonrpc") != "2.0"
+                or message.get("id") != request_id):
+            raise StudioMcpError("invalid MCP response envelope")
+        if "error" in message:
+            raise StudioMcpError("server returned a JSON-RPC error")
+        result = message.get("result")
+        if not isinstance(result, dict):
+            raise StudioMcpError("missing MCP result")
+        return result
 
     @staticmethod
     async def _read_sse(resp, request_id):
@@ -154,26 +180,32 @@ class StudioMcpClient:
             if line.startswith("data:"):
                 data.append(line[5:].lstrip())
             elif not line and data:
-                message = json.loads("\n".join(data))
+                event = "\n".join(data)
                 data.clear()
-                if message.get("id") == request_id:
+                if not event.strip():
+                    continue
+                message = json.loads(event)
+                if (isinstance(message, dict) and message.get("id") == request_id
+                        and ("result" in message or "error" in message)):
                     return message
         raise StudioMcpError("event stream ended without a result")
 
     async def call_tool(self, name, arguments):
+        self._session_id = None
+        self._protocol_version = PROTOCOL_VERSION
         timeout = aiohttp.ClientTimeout(total=HTTP_TIMEOUT_SECONDS)
         async with aiohttp.ClientSession(timeout=timeout) as session:
             self._seq += 1
             result = await self._post(session, {
                 "jsonrpc": "2.0", "id": self._seq, "method": "initialize",
-                "params": {"protocolVersion": "2025-11-25", "capabilities": {},
+                "params": {"protocolVersion": PROTOCOL_VERSION, "capabilities": {},
                            "clientInfo": {"name": "tinki-studio-watch",
                                           "version": "1"}},
             })
-            if result.get("protocolVersion") not in (
-                    "2025-11-25", "2025-06-18", "2025-03-26"):
+            version = result.get("protocolVersion")
+            if version not in SUPPORTED_VERSIONS:
                 raise StudioMcpError("protocol not negotiated")
-            self._seq += 1
+            self._protocol_version = version
             await self._post(session, {
                 "jsonrpc": "2.0", "method": "notifications/initialized",
                 "params": {},
@@ -183,11 +215,9 @@ class StudioMcpClient:
                 "jsonrpc": "2.0", "id": self._seq, "method": "tools/call",
                 "params": {"name": name, "arguments": arguments},
             })
-            if "error" in result:
-                raise StudioMcpError("tool returned a JSON-RPC error")
             if result.get("isError"):
                 raise StudioMcpError("tool returned isError")
-            return result.get("result", {})
+            return result
 
 
 class StudioWatch(commands.Cog):
@@ -221,6 +251,8 @@ class StudioWatch(commands.Cog):
         try:
             with open(self.state_file, "r", encoding="utf-8") as f:
                 state = json.load(f)
+            if not isinstance(state, dict):
+                raise ValueError("expected a watchdog state object")
             return {"mcp_down": bool(state.get("mcp_down")),
                     "ollama_down": bool(state.get("ollama_down")),
                     "last_ok": state.get("last_ok")}
@@ -228,10 +260,7 @@ class StudioWatch(commands.Cog):
             return {"mcp_down": False, "ollama_down": False, "last_ok": None}
 
     def _save_state(self):
-        tmp_path = f"{self.state_file}.tmp"
-        with open(tmp_path, "w", encoding="utf-8") as f:
-            json.dump(self.state, f)
-        os.replace(tmp_path, self.state_file)
+        write_json_atomic(self.state_file, self.state)
 
     # ── checks ───────────────────────────────────────────────────────────────
 
@@ -245,7 +274,7 @@ class StudioWatch(commands.Cog):
             check = _parse_status(result)
         except (StudioMcpError, ValueError) as e:
             log.warning("Studio watchdog check failed (%s)", e)
-            return {"error": str(e), "mcp_down": True, "ollama_down": False}
+            return {"error": str(e), "mcp_down": True}
         check["error"] = None
         check["mcp_down"] = False
         return check
@@ -281,7 +310,9 @@ class StudioWatch(commands.Cog):
         async with self._lock:
             check = await self.check_once()
             current = {"mcp_down": bool(check.get("mcp_down")),
-                       "ollama_down": bool(check.get("ollama_down"))}
+                       "ollama_down": self.state["ollama_down"]}
+            if not current["mcp_down"] and check.get("ollama_down") is not None:
+                current["ollama_down"] = check["ollama_down"]
             problems, recovered = _transitions(self.state, current)
             if not check.get("error"):
                 self.state["last_ok"] = _now_iso()
