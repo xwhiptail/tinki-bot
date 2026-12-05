@@ -76,6 +76,13 @@ pip install -r requirements.txt
 python tinki-bot.py
 ```
 
+## Studio watchdog
+
+Set `STUDIO_MCP_TOKEN` in the bot's environment to enable checks every 15 minutes.
+The owner can run `!studiohealth` for a fresh check. Alerts distinguish whether
+the studio connector is reachable and whether it can see Ollama. An Ollama
+outage does not tell you whether Gemini is reviewing shots.
+
 ## EC2 Deployment
 
 Current server layout:
