@@ -607,6 +607,7 @@ class Admin(commands.Cog):
             "pytest.ini",
             ".env.example",
             ".gitignore",
+            ".gitattributes",
         ]
 
     def _deploy_dirs(self):

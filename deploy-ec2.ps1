@@ -45,6 +45,7 @@ $releasePaths = @(
     "pytest.ini",
     ".env.example",
     ".gitignore",
+    ".gitattributes",
     "utils",
     "cogs",
     "tests",

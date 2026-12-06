@@ -79,6 +79,7 @@ RELEASE_PATHS=(
   "pytest.ini"
   ".env.example"
   ".gitignore"
+  ".gitattributes"
   "utils"
   "cogs"
   "tests"
