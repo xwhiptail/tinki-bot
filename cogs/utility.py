@@ -301,8 +301,11 @@ class Utility(commands.Cog):
 `!allemotes` - Lists server and vaulted emotes available to send.
 `!saveemote [name] [emote|url]` - Saves Nitro emotes (supports bulk paste!), links, or attachments to the vault.
 `!vaultemotes` - Lists all retired/saved emotes in Tinki's Emote Vault.
-`!syncemotes` - Archives all server emotes (including boost-locked slots) into the vault.
+`!syncemotes [limit]` - Archives server emotes + optional channel history scan.
 `!deleteemote [name]` - Removes a saved emote from the vault (admin/whiptail).
+`!topgifs [count]` - Shows the server's most-used cached GIFs and `$shortcut` names.
+`!fgif [name|query|#]` - Posts a cached frequent GIF by name, keywords, or rank.
+`!savegif [name] [url]` - Pins a GIF (or replied GIF) to a `$name` shortcut.
 `!roulette` - Sends a random gif.
 `!cat` - Sends a random cat.
 `!dog` - Sends a random dog.

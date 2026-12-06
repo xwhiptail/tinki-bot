@@ -381,6 +381,13 @@ def _build_command_smoke_cases(tmp_path, monkeypatch):
                 await cog.save_emote.callback(cog, ctx, raw_args="")
             elif command_name == "deleteemote":
                 await cog.delete_emote.callback(cog, ctx, "missing_emote")
+            elif command_name == "topgifs":
+                await cog.top_gifs.callback(cog, ctx, 5)
+            elif command_name == "fgif":
+                await cog.frequent_gif.callback(cog, ctx, query="")
+            elif command_name == "savegif":
+                ctx.message = SimpleNamespace(content="", reference=None, attachments=[])
+                await cog.save_gif.callback(cog, ctx, raw_args="")
             elif command_name == "emote":
                 session = MagicMock()
                 session.close = AsyncMock()
@@ -553,6 +560,9 @@ def _build_command_smoke_cases(tmp_path, monkeypatch):
         "syncemotes": lambda: smoke_emotes("syncemotes"),
         "saveemote": lambda: smoke_emotes("saveemote"),
         "deleteemote": lambda: smoke_emotes("deleteemote"),
+        "topgifs": lambda: smoke_emotes("topgifs"),
+        "fgif": lambda: smoke_emotes("fgif"),
+        "savegif": lambda: smoke_emotes("savegif"),
         "emote": lambda: smoke_emotes("emote"),
         "remind": lambda: smoke_reminders("remind"),
         "remindme": lambda: smoke_reminders("remindme"),

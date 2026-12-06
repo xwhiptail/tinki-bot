@@ -628,3 +628,131 @@ class TestEmoteVaultAndPostNitroFallbacks:
 
         assert result == b"chunk-one-chunk-two-chunk-three"
         assert resp.content.read.await_count == 4
+
+    async def test_reaction_with_custom_nitro_emoji_auto_caches_in_vault(self):
+        self.cog.bot.user = SimpleNamespace(id=999)
+        payload = SimpleNamespace(
+            user_id=42,
+            member=SimpleNamespace(bot=False),
+            emoji=SimpleNamespace(id=777777777777777777, name="reactpog", animated=True),
+        )
+
+        with patch("utils.emote_vault.download_emote_bytes", new=AsyncMock(return_value=self._sample_gif_bytes())):
+            await self.cog.on_raw_reaction_add(payload)
+            await self.cog.on_raw_reaction_add(payload)
+
+        entry = self.cog.vault.get("reactpog")
+        assert entry is not None
+        assert entry["source"] == "reaction"
+        assert entry["uses"] == 2
+        assert self.cog.vault.has_cached_file("reactpog")
+
+    async def test_frequent_gifs_auto_promote_on_second_use_and_work_via_topgifs_fgif_and_dollar_alias(self):
+        from utils.gif_cache import extract_gifs_from_message
+
+        # Two posts of the same Discord CDN GIF with DIFFERENT ?ex= signatures merge into one frequent GIF!
+        msg1 = make_message("https://cdn.discordapp.com/attachments/10/20/cat-vibing.gif?ex=111")
+        msg2 = make_message("https://cdn.discordapp.com/attachments/10/20/cat-vibing.gif?ex=222")
+
+        with patch("utils.gif_cache._download_gif_file", new=AsyncMock(return_value=self._sample_gif_bytes())):
+            await self.cog._harvest_gifs(extract_gifs_from_message(msg1))
+            assert self.cog.gif_cache.top_frequent() == []
+
+            await self.cog._harvest_gifs(extract_gifs_from_message(msg2))
+
+        top = self.cog.gif_cache.top_frequent()
+        assert len(top) == 1
+        assert top[0]["uses"] == 2
+        assert top[0]["alias"] == "cat_vibing"
+        assert self.cog.gif_cache.cached_path(top[0]) is not None
+
+        # !topgifs lists it
+        ctx_top = make_ctx()
+        await self.cog.top_gifs.callback(self.cog, ctx_top, 5)
+        assert "$cat_vibing" in ctx_top.send.await_args.args[0]
+        assert "**2x**" in ctx_top.send.await_args.args[0]
+
+        # !fgif works by rank and keywords
+        ctx_fgif = make_ctx()
+        ctx_fgif.channel = SimpleNamespace(send=AsyncMock())
+        await self.cog.frequent_gif.callback(self.cog, ctx_fgif, query="cat vibing")
+        ctx_fgif.channel.send.assert_awaited_once()
+        assert ctx_fgif.channel.send.await_args.kwargs["file"].filename == "cat_vibing.gif"
+
+        # $cat_vibing posts the cached file directly
+        dollar_msg = make_message("$cat_vibing")
+        dollar_msg.guild = SimpleNamespace(emojis=[], stickers=[])
+        await self.cog.on_message(dollar_msg)
+        dollar_msg.channel.send.assert_awaited_once()
+        assert dollar_msg.channel.send.await_args.kwargs["file"].filename == "cat_vibing.gif"
+
+    async def test_savegif_pins_replied_gif_for_immediate_dollar_lookup(self):
+        replied_msg = SimpleNamespace(
+            content="https://tenor.com/view/absolute-cinema-scorsese-gif-12345678",
+            attachments=[],
+        )
+        ctx = make_ctx()
+        ctx.message = SimpleNamespace(
+            content="!savegif cinema",
+            attachments=[],
+            reference=SimpleNamespace(message_id=50, resolved=replied_msg),
+        )
+
+        await self.cog.save_gif.callback(self.cog, ctx, raw_args="cinema")
+
+        ctx.send.assert_awaited_once()
+        assert "Pinned frequent GIF `$cinema`" in ctx.send.await_args.args[0]
+
+        dollar_msg = make_message("$cinema")
+        dollar_msg.guild = SimpleNamespace(emojis=[], stickers=[])
+        await self.cog.on_message(dollar_msg)
+        dollar_msg.channel.send.assert_awaited_once_with(
+            "https://tenor.com/view/absolute-cinema-scorsese-gif-12345678",
+            silent=True,
+        )
+
+    async def test_backfill_server_media_harvests_historical_emotes_reactions_and_frequent_gifs(self):
+        from tinki_test_support import _async_iter
+
+        hist_messages = [
+            SimpleNamespace(
+                author=SimpleNamespace(bot=False),
+                content="wipe lol <:ext_sadge:333333333333333333> https://tenor.com/view/raid-wipe-dance-gif-98765",
+                attachments=[],
+                reactions=[
+                    SimpleNamespace(
+                        emoji=SimpleNamespace(id=444444444444444444, name="ext_kek", animated=False),
+                        count=4,
+                    )
+                ],
+            ),
+            SimpleNamespace(
+                author=SimpleNamespace(bot=False),
+                content="again https://tenor.com/view/raid-wipe-dance-gif-98765",
+                attachments=[],
+                reactions=[],
+            ),
+        ]
+        general = MagicMock()
+        general.name = "general"
+        general.permissions_for = MagicMock(return_value=SimpleNamespace(view_channel=True, read_message_history=True))
+        general.history = MagicMock(return_value=_async_iter(hist_messages))
+
+        muse = MagicMock()
+        muse.name = "muse"
+        muse.history = MagicMock()
+
+        guild = SimpleNamespace(me=SimpleNamespace(), text_channels=[general, muse])
+        self.cog.bot.guilds = [guild]
+
+        with patch("utils.emote_vault.download_emote_bytes", new=AsyncMock(return_value=self._sample_png_bytes())), \
+             patch("cogs.emotes.asyncio.sleep", new=AsyncMock()):
+            stats = await self.cog.backfill_server_media(per_channel_limit=50)
+
+        muse.history.assert_not_called()
+        assert stats["channels_scanned"] == 1
+        assert stats["emotes_newly_cached"] == 2
+        assert stats["frequent_gifs"] == 1
+        assert self.cog.vault.get("ext_sadge")["uses"] == 1
+        assert self.cog.vault.get("ext_kek")["uses"] == 4
+        assert self.cog.gif_cache.find("raid wipe") is not None

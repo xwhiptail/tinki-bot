@@ -515,8 +515,11 @@ For infrastructure cost control outside the bot runtime, use the repo maintenanc
 - `!allemotes` - list the current server's active, boost-locked, and vaulted emotes
 - `!vaultemotes` - list all emotes archived in Tinki's persistent Emote Vault
 - `!saveemote [name] [emote|url]` - archive one or many custom Nitro emotes, URLs, attachments, or stickers into `data/emote_vault/`
-- `!syncemotes` - archive all server emotes (including boost-locked slots) into the Emote Vault
+- `!syncemotes [history_limit]` - archive server emotes (including boost-locked slots) and optionally backfill used emotes, reactions, and frequent GIFs from recent channel history
 - `!deleteemote <name>` - remove a saved emote from the Emote Vault (admin/whiptail)
+- `!topgifs [count]` - list the server's most frequently used GIFs (auto-cached after 2+ uses) and their `$shortcut` names
+- `!fgif <name|keywords|#rank>` (alias `!findgif`) - post a cached frequent GIF by shortcut name, search keywords, or leaderboard rank
+- `!savegif <name> [url]` - pin any Tenor/Giphy/Discord GIF (or replied GIF) to a `$name` shortcut
 - `!emote <name> [1x-4x]` - search 7TV via direct API calls, open a picker for up to 10 matches per page, preview animated emotes in the result grid, pick a size, and send or save to the Emote Vault
 - `!spinny @user` - enable SPINNY sticker grinding for a user
 - `!stopspinny @user|username` - disable SPINNY sticker grinding

@@ -59,16 +59,25 @@ def isolate_emote_vault_files(tmp_path, monkeypatch):
 
     vault_file = tmp_path / "emote_vault.json"
     vault_dir = tmp_path / "emote_vault"
+    gif_file = tmp_path / "gif_cache.json"
+    gif_dir = tmp_path / "gif_cache"
+    backfill_file = tmp_path / "media_backfill_state.json"
     grinding_file = tmp_path / "grinding_state.json"
 
     monkeypatch.setattr(config, "EMOTE_VAULT_FILE", str(vault_file), raising=False)
     monkeypatch.setattr(config, "EMOTE_VAULT_DIR", vault_dir, raising=False)
+    monkeypatch.setattr(config, "GIF_CACHE_FILE", str(gif_file), raising=False)
+    monkeypatch.setattr(config, "GIF_CACHE_DIR", gif_dir, raising=False)
+    monkeypatch.setattr(config, "MEDIA_BACKFILL_FILE", str(backfill_file), raising=False)
     monkeypatch.setattr(config, "GRINDING_STATE_FILE", str(grinding_file), raising=False)
 
     if "cogs.emotes" in sys.modules:
         emotes_module = sys.modules["cogs.emotes"]
         monkeypatch.setattr(emotes_module, "EMOTE_VAULT_FILE", str(vault_file), raising=False)
         monkeypatch.setattr(emotes_module, "EMOTE_VAULT_DIR", vault_dir, raising=False)
+        monkeypatch.setattr(emotes_module, "GIF_CACHE_FILE", str(gif_file), raising=False)
+        monkeypatch.setattr(emotes_module, "GIF_CACHE_DIR", gif_dir, raising=False)
+        monkeypatch.setattr(emotes_module, "MEDIA_BACKFILL_FILE", str(backfill_file), raising=False)
         monkeypatch.setattr(emotes_module, "GRINDING_STATE_FILE", str(grinding_file), raising=False)
 
     return vault_file, vault_dir

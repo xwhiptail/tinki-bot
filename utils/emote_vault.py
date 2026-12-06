@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -289,6 +290,24 @@ class EmoteVault:
         self.save()
         return entry.get("name", key)
 
+    def record_use(self, name: str, count: int = 1, *, save: bool = True) -> bool:
+        key = normalize_emote_key(name)
+        if not key or key not in self._items:
+            return False
+        entry = self._items[key]
+        entry["uses"] = int(entry.get("uses", 0)) + max(1, count)
+        entry["last_used_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        if save:
+            self.save()
+        return True
+
+    def top_used(self, limit: int = 10) -> list[dict]:
+        ranked = sorted(
+            self._items.values(),
+            key=lambda e: (-int(e.get("uses", 0)), str(e.get("name", "")).lower()),
+        )
+        return [e for e in ranked if int(e.get("uses", 0)) > 0][:limit]
+
     async def save_emote(
         self,
         name: str,
@@ -299,6 +318,7 @@ class EmoteVault:
         animated: bool = False,
         source: str = "manual",
         overwrite: bool = True,
+        increment_use: int = 0,
         session: Optional[aiohttp.ClientSession] = None,
     ) -> Optional[dict]:
         display_name = clean_emote_display_name(name)
@@ -307,11 +327,20 @@ class EmoteVault:
             return None
 
         existing = self._items.get(key)
+        now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
         if existing and not overwrite and self.cached_path(existing) is not None:
+            if increment_use > 0:
+                existing["uses"] = int(existing.get("uses", 0)) + increment_use
+                existing["last_used_at"] = now_iso
+                self.save()
             return existing
         # Never overwrite a manual save with passive/guild auto-sync unless forced.
         if existing and existing.get("source") == "manual" and source != "manual":
             if self.cached_path(existing) is not None:
+                if increment_use > 0:
+                    existing["uses"] = int(existing.get("uses", 0)) + increment_use
+                    existing["last_used_at"] = now_iso
+                    self.save()
                 return existing
 
         if raw_bytes is None and url:
@@ -337,6 +366,7 @@ class EmoteVault:
         elif not url and not filename:
             return None
 
+        prev_uses = int(existing.get("uses", 0)) if existing else 0
         entry = {
             "name": display_name,
             "animated": bool(animated),
@@ -344,6 +374,8 @@ class EmoteVault:
             "url": str(url or (existing.get("url", "") if existing else "")),
             "file": filename,
             "source": source if not existing or overwrite else existing.get("source", source),
+            "uses": prev_uses + max(0, int(increment_use)),
+            "last_used_at": now_iso if increment_use > 0 else (existing.get("last_used_at", "") if existing else ""),
         }
         self._items[key] = entry
         self.save()

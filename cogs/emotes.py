@@ -18,9 +18,14 @@ from fuzzywuzzy import process
 from PIL import Image, ImageDraw, ImageSequence
 
 from config import (
+    CHANNEL_BOT_TEST,
+    CHANNEL_MUSE,
     EMOTE_VAULT_DIR,
     EMOTE_VAULT_FILE,
+    GIF_CACHE_DIR,
+    GIF_CACHE_FILE,
     GRINDING_STATE_FILE,
+    MEDIA_BACKFILL_FILE,
     STICKER_SPINNY,
     USER_WHIPTAIL_ID,
     user_matches,
@@ -33,6 +38,11 @@ from utils.emote_vault import (
     download_emote_bytes,
     extract_custom_emojis,
     normalize_emote_key,
+)
+from utils.gif_cache import (
+    FrequentGifCache,
+    canonicalize_gif_url,
+    extract_gifs_from_message,
 )
 
 EMOTE_SUGGESTION_DISMISS_EMOJI = "\u274c"
@@ -258,6 +268,7 @@ class SevenTvEmoteBrowserView(discord.ui.View):
         url = await self.cog._resolve_7tv_media_url(self.session, chosen, self.size, self.ext_cache)
         await interaction.response.defer()
         await self.ctx.send(url)
+        self.cog._schedule_7tv_auto_cache(chosen, url)
         await self._finish()
 
     @discord.ui.button(label="Save", emoji=EMOTE_BROWSER_SAVE_EMOJI, style=discord.ButtonStyle.secondary, row=2)
@@ -350,6 +361,7 @@ class Emotes(commands.Cog):
         self.bot = bot
         self.sticker_users = self._load_grinding_state()
         self.vault = EmoteVault(EMOTE_VAULT_FILE, EMOTE_VAULT_DIR)
+        self.gif_cache = FrequentGifCache(GIF_CACHE_FILE, GIF_CACHE_DIR)
         self._vault_sync_lock = asyncio.Lock()
         self._initial_sync_scheduled = False
 
@@ -363,11 +375,50 @@ class Emotes(commands.Cog):
     def _save_grinding_state(self):
         write_json_atomic(GRINDING_STATE_FILE, self.sticker_users)
 
+    def _backfill_completed(self) -> bool:
+        try:
+            with open(MEDIA_BACKFILL_FILE, "r", encoding="utf-8") as f:
+                return bool(json.load(f).get("completed"))
+        except (FileNotFoundError, ValueError, OSError):
+            return False
+
+    def _mark_backfill_completed(self, stats: dict) -> None:
+        write_json_atomic(MEDIA_BACKFILL_FILE, {"completed": True, **stats}, indent=2)
+
+    async def _startup_media_sync(self) -> None:
+        try:
+            await self.sync_guild_emotes_to_vault()
+            if not self._backfill_completed():
+                stats = await self.backfill_server_media(per_channel_limit=400)
+                self._mark_backfill_completed(stats)
+                logging.info("Initial server media backfill completed: %s", stats)
+        except Exception:
+            logging.warning("Startup media sync encountered an error", exc_info=True)
+
     @commands.Cog.listener()
     async def on_ready(self):
         if not self._initial_sync_scheduled:
             self._initial_sync_scheduled = True
-            asyncio.create_task(self.sync_guild_emotes_to_vault())
+            asyncio.create_task(self._startup_media_sync())
+
+    def _schedule_7tv_auto_cache(self, chosen, media_url: str) -> None:
+        raw_name = getattr(chosen, "name", None)
+        safe_name = clean_emote_display_name(raw_name) if isinstance(raw_name, str) else None
+        if not safe_name or not isinstance(media_url, str) or not media_url.startswith("https://"):
+            return
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        asyncio.create_task(
+            self.vault.save_emote(
+                safe_name,
+                url=media_url,
+                source="7tv",
+                overwrite=False,
+                increment_use=1,
+            )
+        )
 
     async def sync_guild_emotes_to_vault(self) -> tuple[int, int, int]:
         """Archive all guild emojis (both active and boost-locked) into the persistent vault."""
@@ -406,14 +457,22 @@ class Emotes(commands.Cog):
             return added, locked_seen, len(self.vault)
 
     async def _harvest_custom_emojis_from_text(self, text: str) -> int:
-        """Passively archive custom Discord emojis used in chat (including external Nitro emotes)."""
-        tokens = [t for t in extract_custom_emojis(text) if not self.vault.has_cached_file(t[1])]
+        """Passively archive custom Discord emojis used in chat and update usage counters."""
+        tokens = extract_custom_emojis(text)
         if not tokens:
             return 0
         saved_count = 0
+        need_download = []
+        for animated, name, emoji_id in tokens:
+            if self.vault.has_cached_file(name):
+                self.vault.record_use(name, 1)
+            else:
+                need_download.append((animated, name, emoji_id))
+        if not need_download:
+            return 0
         timeout = aiohttp.ClientTimeout(total=HTTP_TIMEOUT_SECONDS)
         async with aiohttp.ClientSession(timeout=timeout) as session:
-            for animated, name, emoji_id in tokens:
+            for animated, name, emoji_id in need_download:
                 url = discord_emoji_cdn_url(emoji_id, animated)
                 saved = await self.vault.save_emote(
                     name,
@@ -422,11 +481,153 @@ class Emotes(commands.Cog):
                     animated=animated,
                     source="nitro",
                     overwrite=False,
+                    increment_use=1,
                     session=session,
                 )
                 if saved:
                     saved_count += 1
         return saved_count
+
+    @staticmethod
+    def _extract_image_stickers(message) -> list[tuple[str, str]]:
+        stickers = getattr(message, "stickers", None)
+        if not isinstance(stickers, (list, tuple)):
+            return []
+        results = []
+        for sticker in stickers:
+            name = clean_emote_display_name(getattr(sticker, "name", "") or "")
+            url = getattr(sticker, "url", "")
+            fmt = str(getattr(sticker, "format", "")).lower()
+            if not name or not isinstance(url, str) or not url.startswith(("http://", "https://")):
+                continue
+            # Exclude Lottie vector JSON stickers which aren't raster images
+            if "lottie" in fmt or url.lower().endswith(".json"):
+                continue
+            results.append((name, url))
+        return results
+
+    async def _harvest_stickers(self, stickers: list[tuple[str, str]]) -> int:
+        saved_count = 0
+        need_download = []
+        for name, url in stickers:
+            if self.vault.has_cached_file(name):
+                self.vault.record_use(name, 1)
+            else:
+                need_download.append((name, url))
+        if not need_download:
+            return 0
+        timeout = aiohttp.ClientTimeout(total=HTTP_TIMEOUT_SECONDS)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            for name, url in need_download:
+                saved = await self.vault.save_emote(
+                    name,
+                    url=url,
+                    source="sticker",
+                    overwrite=False,
+                    increment_use=1,
+                    session=session,
+                )
+                if saved:
+                    saved_count += 1
+        return saved_count
+
+    async def _harvest_gifs(self, candidates: list[dict]) -> int:
+        if not candidates:
+            return 0
+        promoted = 0
+        timeout = aiohttp.ClientTimeout(total=HTTP_TIMEOUT_SECONDS)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            for cand in candidates:
+                entry = await self.gif_cache.record_gif_candidate(cand, count=1, session=session)
+                if self.gif_cache.is_frequent(entry):
+                    promoted += 1
+        return promoted
+
+    async def backfill_server_media(self, per_channel_limit: int = 400) -> dict:
+        """Scan recent channel history across readable server channels to cache used emotes, reactions, and frequent GIFs."""
+        per_channel_limit = max(10, min(int(per_channel_limit), 1500))
+        emote_counts: dict[str, tuple[bool, str, str, int]] = {}
+        gif_counts: dict[str, tuple[dict, int]] = {}
+        channels_scanned = 0
+        messages_scanned = 0
+
+        for guild in getattr(self.bot, "guilds", ()):
+            me = getattr(guild, "me", None)
+            for channel in getattr(guild, "text_channels", ()):
+                if getattr(channel, "name", None) in {CHANNEL_MUSE, CHANNEL_BOT_TEST}:
+                    continue
+                if me is not None and hasattr(channel, "permissions_for"):
+                    perms = channel.permissions_for(me)
+                    if not (perms.view_channel and perms.read_message_history):
+                        continue
+                try:
+                    async for msg in channel.history(limit=per_channel_limit):
+                        messages_scanned += 1
+                        if getattr(msg.author, "bot", False):
+                            continue
+                        text = getattr(msg, "content", "") or ""
+                        if not text.startswith(("!", "$")):
+                            for animated, name, emoji_id in extract_custom_emojis(text):
+                                key = name.lower()
+                                prev = emote_counts.get(key)
+                                emote_counts[key] = (animated, name, emoji_id, (prev[3] if prev else 0) + 1)
+                            for cand in extract_gifs_from_message(msg):
+                                prev_gif = gif_counts.get(cand["id"])
+                                gif_counts[cand["id"]] = (cand, (prev_gif[1] if prev_gif else 0) + 1)
+                        # Custom emoji reactions on historical messages
+                        for reaction in getattr(msg, "reactions", None) or ():
+                            r_emoji = getattr(reaction, "emoji", None)
+                            r_id = getattr(r_emoji, "id", None)
+                            r_name = getattr(r_emoji, "name", "")
+                            if r_id and r_name and clean_emote_display_name(r_name):
+                                key = r_name.lower()
+                                r_anim = bool(getattr(r_emoji, "animated", False))
+                                r_count = max(1, int(getattr(reaction, "count", 1)))
+                                prev = emote_counts.get(key)
+                                emote_counts[key] = (r_anim, r_name, str(r_id), (prev[3] if prev else 0) + r_count)
+                    channels_scanned += 1
+                    await asyncio.sleep(0.2)
+                except (discord.Forbidden, discord.HTTPException):
+                    continue
+
+        emotes_cached = 0
+        gifs_frequent = 0
+        timeout = aiohttp.ClientTimeout(total=HTTP_TIMEOUT_SECONDS)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            for animated, name, emoji_id, count in emote_counts.values():
+                already_had = self.vault.has_cached_file(name)
+                saved = await self.vault.save_emote(
+                    name,
+                    url=discord_emoji_cdn_url(emoji_id, animated),
+                    emoji_id=emoji_id,
+                    animated=animated,
+                    source="history",
+                    overwrite=False,
+                    increment_use=count,
+                    session=session,
+                )
+                if saved and not already_had:
+                    emotes_cached += 1
+
+            for cand, count in gif_counts.values():
+                entry = await self.gif_cache.record_gif_candidate(
+                    cand,
+                    count=count,
+                    save=False,
+                    session=session,
+                )
+                if self.gif_cache.is_frequent(entry):
+                    gifs_frequent += 1
+            if gif_counts:
+                self.gif_cache.save()
+
+        return {
+            "channels_scanned": channels_scanned,
+            "messages_scanned": messages_scanned,
+            "emotes_newly_cached": emotes_cached,
+            "total_vault_emotes": len(self.vault),
+            "frequent_gifs": len(self.gif_cache.frequent_entries()),
+        }
 
     def _parse_emote_size(self, raw_size):
         if raw_size is None:
@@ -771,16 +972,20 @@ class Emotes(commands.Cog):
                     (e for e in emotes if e.name.lower() == emote_name.lower()), emotes[0]
                 )
                 url = await self._resolve_7tv_media_url(session, chosen, 2, {})
+                safe_7tv_name = clean_emote_display_name(chosen.name) or emote_name
                 if repeat_times > 1:
                     saved = await self.vault.save_emote(
-                        clean_emote_display_name(chosen.name) or emote_name,
+                        safe_7tv_name,
                         url=url,
                         source="7tv",
                         overwrite=False,
+                        increment_use=1,
                         session=session,
                     )
                     if saved and await self._send_vault_entry(channel, saved, repeat_times):
                         return True
+                else:
+                    self._schedule_7tv_auto_cache(chosen, url)
                 await channel.send(url, silent=True)
                 return True
         except Exception:
@@ -804,6 +1009,7 @@ class Emotes(commands.Cog):
         # Saved / archived / post-Nitro vault emote
         vault_entry = self.vault.get(emote_name)
         if vault_entry and await self._send_vault_entry(message.channel, vault_entry, repeat_times):
+            self.vault.record_use(emote_name, 1)
             return True
 
         # Server emoji locked after losing Nitro Server Boosts (`available == False`)
@@ -819,12 +1025,18 @@ class Emotes(commands.Cog):
                 animated=animated,
                 source="guild",
                 overwrite=False,
+                increment_use=1,
             )
             if saved and await self._send_vault_entry(message.channel, saved, repeat_times):
                 return True
             if url:
                 await message.channel.send(url, silent=True)
                 return True
+
+        # Pinned / Frequent GIF shortcut alias (`$cinema`, `$cat_vibing`, etc.)
+        gif_entry = self.gif_cache.get_by_alias(emote_name)
+        if gif_entry and await self.gif_cache.send_entry(message.channel, gif_entry, silent=True):
+            return True
 
         # Exact-name 7TV emote fallback
         if await self._try_7tv_exact_fallback(message.channel, emote_name, repeat_times):
@@ -833,11 +1045,54 @@ class Emotes(commands.Cog):
         return False
 
     @commands.Cog.listener()
+    async def on_raw_reaction_add(self, payload):
+        """Auto-cache any custom Discord emoji used as a reaction (great for external Nitro emotes)."""
+        bot_user = getattr(self.bot, "user", None)
+        if bot_user and payload.user_id == getattr(bot_user, "id", None):
+            return
+        if getattr(payload, "member", None) and getattr(payload.member, "bot", False):
+            return
+        emoji = getattr(payload, "emoji", None)
+        emoji_id = getattr(emoji, "id", None)
+        name = getattr(emoji, "name", "")
+        if not emoji_id or not name or not clean_emote_display_name(name):
+            return
+        animated = bool(getattr(emoji, "animated", False))
+        if self.vault.has_cached_file(name):
+            self.vault.record_use(name, 1)
+            return
+        await self.vault.save_emote(
+            name,
+            url=discord_emoji_cdn_url(str(emoji_id), animated),
+            emoji_id=str(emoji_id),
+            animated=animated,
+            source="reaction",
+            overwrite=False,
+            increment_use=1,
+        )
+
+    @commands.Cog.listener()
+    async def on_message_edit(self, before, after):
+        if getattr(after.author, "bot", False):
+            return
+        if getattr(after.channel, "name", None) == CHANNEL_MUSE:
+            return
+        after_text = getattr(after, "content", "") or ""
+        if after_text.startswith(("!", "$")):
+            return
+        before_emojis = set(extract_custom_emojis(getattr(before, "content", "") or ""))
+        added_emojis = [t for t in extract_custom_emojis(after_text) if t not in before_emojis]
+        if added_emojis:
+            synthetic = " ".join(f"<{'a' if a else ''}:{n}:{eid}>" for a, n, eid in added_emojis)
+            asyncio.create_task(self._harvest_custom_emojis_from_text(synthetic))
+
+    @commands.Cog.listener()
     async def on_message(self, message):
         if message.author.bot:
             return
 
         content = message.content or ""
+        is_muse = getattr(message.channel, "name", None) == CHANNEL_MUSE
 
         # Send SPINNY sticker to users with grinding active
         if message.guild and str(message.author.id) in self.sticker_users:
@@ -849,10 +1104,16 @@ class Emotes(commands.Cog):
                 if not (vault_spinny and await self._send_vault_entry(message.channel, vault_spinny, 1)):
                     await message.channel.send(f"Sticker '{STICKER_SPINNY}' not found.")
 
-        # Passively harvest any custom Discord emojis (including external Nitro emotes) into the vault
-        if not content.startswith("!saveemote") and "<" in content and ":" in content:
-            if any(not self.vault.has_cached_file(name) for _, name, _ in extract_custom_emojis(content)):
+        # Passively harvest custom emojis, stickers, and frequent GIFs used in normal server chat
+        if not is_muse and not content.startswith(("!", "$")):
+            if "<" in content and ":" in content and extract_custom_emojis(content):
                 asyncio.create_task(self._harvest_custom_emojis_from_text(content))
+            image_stickers = self._extract_image_stickers(message)
+            if image_stickers:
+                asyncio.create_task(self._harvest_stickers(image_stickers))
+            gif_candidates = extract_gifs_from_message(message)
+            if gif_candidates:
+                asyncio.create_task(self._harvest_gifs(gif_candidates))
 
         # Standalone `:emotename:` or `:emotename: N` fallback for non-Nitro users
         colon_call = parse_colon_emote_call(content)
@@ -1034,11 +1295,104 @@ class Emotes(commands.Cog):
         await pages.start(ctx)
 
     @commands.command(name='syncemotes')
-    async def sync_emotes(self, ctx):
-        """Archive all server emotes (including boost-locked slots) into the Emote Vault."""
+    async def sync_emotes(self, ctx, history_limit: int = 0):
+        """Archive server emotes and optionally scan recent channel history (`!syncemotes [limit]`)."""
         added, locked_seen, total = await self.sync_guild_emotes_to_vault()
+        if history_limit > 0:
+            stats = await self.backfill_server_media(per_channel_limit=history_limit)
+            self._mark_backfill_completed(stats)
+            await ctx.send(
+                f"Emote Vault + history synced: `{added}` guild + `{stats['emotes_newly_cached']}` historical emote(s) newly cached "
+                f"(`{locked_seen}` boost-locked slot(s), `{stats['total_vault_emotes']}` total in vault, "
+                f"`{stats['frequent_gifs']}` frequent GIF(s) across `{stats['messages_scanned']}` scanned messages)."
+            )
+            return
         await ctx.send(
             f"Emote Vault synced: `{added}` newly archived, `{locked_seen}` boost-locked server slot(s) seen, `{total}` total in vault."
+        )
+
+    @commands.command(name='topgifs')
+    async def top_gifs(self, ctx, count: int = 10):
+        """Show the server's most frequently posted GIFs and their shortcut names."""
+        limit = max(1, min(int(count), 25))
+        entries = self.gif_cache.top_frequent(limit=limit)
+        if not entries:
+            await ctx.send(
+                "No frequent GIFs cached yet (GIFs used 2+ times in chat are cached automatically, or pin one with `!savegif <name> [url]`)."
+            )
+            return
+        lines = ["**Server Frequent GIFs** (call with `!fgif <name|#>` or `$name`):"]
+        for rank, entry in enumerate(entries, start=1):
+            alias = entry.get("alias") or entry.get("id", "")[:6]
+            uses = int(entry.get("uses", 0))
+            cached_tag = "cached file" if self.gif_cache.cached_path(entry) else "saved link"
+            pin_icon = " \U0001f4cc" if entry.get("pinned") else ""
+            lines.append(f"`#{rank}` **{uses}x** `${alias}` ({cached_tag}){pin_icon} — <{entry.get('url', '')}>")
+        output = "\n".join(lines)
+        if len(output) > 1950:
+            output = output[:1947] + "..."
+        await ctx.send(output, suppress_embeds=True)
+
+    @commands.command(name='fgif', aliases=['findgif'])
+    async def frequent_gif(self, ctx, *, query: str = ""):
+        """Post a cached frequent GIF by rank (`1`), shortcut name, or search keywords."""
+        query = (query or "").strip()
+        if not query:
+            await ctx.send("Usage: `!fgif <name | keywords | #rank>` (see `!topgifs` for the leaderboard).")
+            return
+        entry = self.gif_cache.find(query)
+        if not entry:
+            await ctx.send(f"No frequent GIF matched `{query}`. Check `!topgifs` or save one with `!savegif <name> [url]`.")
+            return
+        await self.gif_cache.send_entry(ctx.channel, entry, silent=False)
+
+    @commands.command(name='savegif')
+    async def save_gif(self, ctx, *, raw_args: str = ""):
+        """Pin a GIF into the Frequent GIF Cache under a custom `$shortcut` name."""
+        raw_args = (raw_args or "").strip()
+        replied = await self._fetch_replied_message(ctx)
+
+        url_match = DIRECT_IMAGE_URL_PATTERN.search(raw_args)
+        explicit_url = url_match.group(0) if url_match else ""
+        words = DIRECT_IMAGE_URL_PATTERN.sub(" ", raw_args).split()
+        alias = clean_emote_display_name(words[0]) if words else None
+
+        candidates = []
+        if explicit_url:
+            parsed = canonicalize_gif_url(explicit_url)
+            if parsed:
+                canonical_url, send_url, tags, is_direct = parsed
+            else:
+                canonical_url, send_url, tags, is_direct = explicit_url.split("?", 1)[0], explicit_url, [], explicit_url.lower().endswith(".gif")
+            import hashlib
+            key_id = hashlib.sha1(canonical_url.encode("utf-8")).hexdigest()[:16]
+            candidates.append({
+                "id": key_id,
+                "canonical_url": canonical_url,
+                "url": send_url,
+                "download_url": send_url if is_direct else "",
+                "tags": tags,
+            })
+        if not candidates:
+            candidates = extract_gifs_from_message(ctx.message)
+        if not candidates and replied is not None:
+            candidates = extract_gifs_from_message(replied)
+
+        if not alias or not candidates:
+            await ctx.send(
+                "Usage: `!savegif <name> <gif_url>`, attach a `.gif` with `!savegif <name>`, "
+                "or reply `!savegif <name>` to any message containing a GIF."
+            )
+            return
+
+        entry = await self.gif_cache.record_gif_candidate(
+            candidates[0],
+            count=1,
+            alias_override=alias,
+            pin=True,
+        )
+        await ctx.send(
+            f"Pinned frequent GIF `${entry['alias']}`! Call it anytime with `${entry['alias']}` or `!fgif {entry['alias']}`."
         )
 
     async def _fetch_replied_message(self, ctx):

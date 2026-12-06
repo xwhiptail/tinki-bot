@@ -56,6 +56,9 @@ UMA_PITY_FILE        = str(DATA_DIR / 'uma_pity.json')
 GRINDING_STATE_FILE  = str(DATA_DIR / 'grinding_state.json')
 EMOTE_VAULT_FILE     = str(DATA_DIR / 'emote_vault.json')
 EMOTE_VAULT_DIR      = DATA_DIR / 'emote_vault'
+GIF_CACHE_FILE       = str(DATA_DIR / 'gif_cache.json')
+GIF_CACHE_DIR        = DATA_DIR / 'gif_cache'
+MEDIA_BACKFILL_FILE  = str(DATA_DIR / 'media_backfill_state.json')
 MUSE_BRIDGE_FILE     = str(DATA_DIR / 'muse_bridge.json')
 
 GREMLIN_SYSTEM_STYLE = (
