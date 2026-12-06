@@ -43,6 +43,7 @@ from utils.gif_cache import (
     FrequentGifCache,
     canonicalize_gif_url,
     extract_gifs_from_message,
+    resolve_direct_gif_url,
 )
 
 EMOTE_SUGGESTION_DISMISS_EMOJI = "\u274c"
@@ -1313,7 +1314,7 @@ class Emotes(commands.Cog):
 
     @commands.command(name='topgifs')
     async def top_gifs(self, ctx, count: int = 10):
-        """Show the server's most frequently posted GIFs and their shortcut names."""
+        """Show the server's most frequently posted GIFs with visual previews."""
         limit = max(1, min(int(count), 25))
         entries = self.gif_cache.top_frequent(limit=limit)
         if not entries:
@@ -1321,17 +1322,58 @@ class Emotes(commands.Cog):
                 "No frequent GIFs cached yet (GIFs used 2+ times in chat are cached automatically, or pin one with `!savegif <name> [url]`)."
             )
             return
-        lines = ["**Server Frequent GIFs** (call with `!fgif <name|#>` or `$name`):"]
-        for rank, entry in enumerate(entries, start=1):
-            alias = entry.get("alias") or entry.get("id", "")[:6]
-            uses = int(entry.get("uses", 0))
-            cached_tag = "cached file" if self.gif_cache.cached_path(entry) else "saved link"
-            pin_icon = " \U0001f4cc" if entry.get("pinned") else ""
-            lines.append(f"`#{rank}` **{uses}x** `${alias}` ({cached_tag}){pin_icon} — <{entry.get('url', '')}>")
-        output = "\n".join(lines)
-        if len(output) > 1950:
-            output = output[:1947] + "..."
-        await ctx.send(output, suppress_embeds=True)
+
+        header = "**Server Frequent GIFs** (call with `!fgif <name|#>` or `$name`):"
+        batch_size = 5
+        cache_updated = False
+
+        for start_idx in range(0, len(entries), batch_size):
+            batch = entries[start_idx:start_idx + batch_size]
+            embeds = []
+            files = []
+            for offset, entry in enumerate(batch):
+                rank = start_idx + offset + 1
+                alias = entry.get("alias") or entry.get("id", "")[:6]
+                uses = int(entry.get("uses", 0))
+                pin_icon = " \U0001f4cc" if entry.get("pinned") else ""
+                url = (entry.get("url") or "").strip()
+
+                embed = discord.Embed(
+                    title=f"#{rank} \u00b7 {uses}x \u00b7 ${alias}{pin_icon}",
+                    color=discord.Color.purple(),
+                )
+                embed.set_footer(text=f"Call with ${alias} or !fgif #{rank}")
+
+                path = self.gif_cache.cached_path(entry)
+                if path is not None:
+                    att_name = f"{rank}_{alias}.gif"
+                    files.append(discord.File(str(path), filename=att_name))
+                    embed.set_image(url=f"attachment://{att_name}")
+                else:
+                    image_url = (entry.get("download_url") or "").strip()
+                    if not image_url and url:
+                        resolved = await resolve_direct_gif_url(url)
+                        if resolved:
+                            image_url = resolved
+                            entry["download_url"] = resolved
+                            cache_updated = True
+                    if image_url:
+                        embed.set_image(url=image_url)
+                    elif url:
+                        embed.description = f"[Open GIF](<{url}>)"
+
+                embeds.append(embed)
+
+            send_kwargs = {"embeds": embeds}
+            if files:
+                send_kwargs["files"] = files
+            if start_idx == 0:
+                await ctx.send(header, **send_kwargs)
+            else:
+                await ctx.send(**send_kwargs)
+
+        if cache_updated:
+            self.gif_cache.save()
 
     @commands.command(name='fgif', aliases=['findgif'])
     async def frequent_gif(self, ctx, *, query: str = ""):

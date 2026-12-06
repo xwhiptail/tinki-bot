@@ -30,6 +30,14 @@ URL_IN_TEXT_PATTERN = re.compile(r"https?://[^\s<>|\"'`]+", re.IGNORECASE)
 TENOR_VIEW_SLUG_PATTERN = re.compile(r"^/view/([a-z0-9-]+?)(?:-gif)?-\d+/?$", re.IGNORECASE)
 GIPHY_SLUG_PATTERN = re.compile(r"^/gifs/([a-z0-9-]+?)-[A-Za-z0-9]+/?$", re.IGNORECASE)
 STOP_SLUG_WORDS = {"gif", "gifs", "tenor", "giphy", "the", "and", "with", "meme"}
+OG_IMAGE_META_PATTERN = re.compile(
+    r'<meta[^>]+(?:property|name)=["\'](?:og:image|twitter:image)["\'][^>]+content=["\']([^"\']+)["\']',
+    re.IGNORECASE,
+)
+DIRECT_MEDIA_GIF_PATTERN = re.compile(
+    r'https://(?:media\d*\.tenor\.com|media\d*\.giphy\.com|i\.giphy\.com)/[^\s"\'<>]+\.gif(?:\?[^\s"\'<>]*)?',
+    re.IGNORECASE,
+)
 
 TENOR_SHARE_HOSTS = {"tenor.com", "www.tenor.com"}
 TENOR_MEDIA_HOSTS = {"media.tenor.com", "media1.tenor.com", "c.tenor.com"}
@@ -219,6 +227,47 @@ async def _download_gif_file(url: str, session: Optional[aiohttp.ClientSession] 
     finally:
         if owns_session:
             await session.close()
+
+
+async def resolve_direct_gif_url(url: str, session: Optional[aiohttp.ClientSession] = None) -> Optional[str]:
+    """Resolve a direct `.gif` URL from a direct link or Tenor/Giphy share page."""
+    if not url:
+        return None
+    parsed = canonicalize_gif_url(url)
+    if parsed and parsed[3]:
+        return parsed[1]
+
+    try:
+        host = urlparse(url).netloc.lower()
+    except ValueError:
+        return None
+    if host not in TENOR_SHARE_HOSTS and host not in GIPHY_SHARE_HOSTS:
+        return None
+
+    owns_session = session is None
+    if owns_session:
+        session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=6))
+    try:
+        async with session.get(url, headers={"User-Agent": "TinkiBot/1.0"}) as resp:
+            if resp.status != 200:
+                return None
+            raw = await resp.content.read(200_000)
+            html = raw.decode("utf-8", errors="ignore")
+    except Exception:
+        log.debug("Direct GIF URL resolution failed for %s", url, exc_info=True)
+        return None
+    finally:
+        if owns_session:
+            await session.close()
+
+    for match in OG_IMAGE_META_PATTERN.finditer(html):
+        candidate = match.group(1).strip()
+        if candidate.lower().split("?", 1)[0].endswith(".gif"):
+            return candidate
+    media_match = DIRECT_MEDIA_GIF_PATTERN.search(html)
+    if media_match:
+        return media_match.group(0)
+    return None
 
 
 class FrequentGifCache:

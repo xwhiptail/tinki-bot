@@ -666,11 +666,16 @@ class TestEmoteVaultAndPostNitroFallbacks:
         assert top[0]["alias"] == "cat_vibing"
         assert self.cog.gif_cache.cached_path(top[0]) is not None
 
-        # !topgifs lists it
+        # !topgifs shows visual embeds with the cached GIF attached
         ctx_top = make_ctx()
         await self.cog.top_gifs.callback(self.cog, ctx_top, 5)
-        assert "$cat_vibing" in ctx_top.send.await_args.args[0]
-        assert "**2x**" in ctx_top.send.await_args.args[0]
+        ctx_top.send.assert_awaited_once()
+        top_kwargs = ctx_top.send.await_args.kwargs
+        assert len(top_kwargs["embeds"]) == 1
+        assert "$cat_vibing" in top_kwargs["embeds"][0].title
+        assert "2x" in top_kwargs["embeds"][0].title
+        assert top_kwargs["embeds"][0].image.url == "attachment://1_cat_vibing.gif"
+        assert top_kwargs["files"][0].filename == "1_cat_vibing.gif"
 
         # !fgif works by rank and keywords
         ctx_fgif = make_ctx()
@@ -756,3 +761,21 @@ class TestEmoteVaultAndPostNitroFallbacks:
         assert self.cog.vault.get("ext_sadge")["uses"] == 1
         assert self.cog.vault.get("ext_kek")["uses"] == 4
         assert self.cog.gif_cache.find("raid wipe") is not None
+
+    async def test_topgifs_resolves_tenor_share_page_to_direct_embed_image(self):
+        from utils.gif_cache import extract_gifs_from_message
+
+        msg = make_message("https://tenor.com/view/samus-terminalmontage-the-baby-gif-18285292")
+        candidate = extract_gifs_from_message(msg)[0]
+        await self.cog.gif_cache.record_gif_candidate(candidate, count=2)
+
+        ctx_top = make_ctx()
+        direct_gif = "https://media.tenor.com/abc123/samus-the-baby.gif"
+        with patch("cogs.emotes.resolve_direct_gif_url", new=AsyncMock(return_value=direct_gif)) as resolver:
+            await self.cog.top_gifs.callback(self.cog, ctx_top, 5)
+
+        resolver.assert_awaited_once()
+        embeds = ctx_top.send.await_args.kwargs["embeds"]
+        assert len(embeds) == 1
+        assert embeds[0].image.url == direct_gif
+        assert self.cog.gif_cache.top_frequent(1)[0]["download_url"] == direct_gif

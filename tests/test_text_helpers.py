@@ -408,3 +408,104 @@ class TestURLFilter:
         author_payload = SimpleNamespace(user_id=123, emoji="❌", channel_id=1, message_id=50)
         await self.cog.on_raw_reaction_add(author_payload)
         repost_msg.delete.assert_awaited_once()
+
+    async def test_social_url_rewrite_uses_webhook_as_author_when_available(self):
+        message = make_message("look https://twitter.com/foo/status/123")
+        message.author.display_name = "Whippy"
+        message.author.display_avatar = SimpleNamespace(url="https://cdn.discord/avatar.png")
+        webhook = SimpleNamespace(
+            name="Tinki Link Fixer",
+            token="tok",
+            send=AsyncMock(return_value=SimpleNamespace(id=777)),
+        )
+        message.channel.id = 42
+        message.channel.webhooks = AsyncMock(return_value=[])
+        message.channel.create_webhook = AsyncMock(return_value=webhook)
+
+        await self.cog.on_message(message)
+
+        webhook.send.assert_awaited_once()
+        kwargs = webhook.send.await_args.kwargs
+        assert kwargs["content"] == "look https://vxtwitter.com/foo/status/123"
+        assert kwargs["username"] == "Whippy"
+        assert kwargs["avatar_url"] == "https://cdn.discord/avatar.png"
+        assert kwargs["wait"] is True
+        assert kwargs["silent"] is True
+        message.channel.send.assert_not_awaited()
+        message.delete.assert_awaited_once()
+
+    async def test_webhook_repost_in_thread_passes_thread_to_parent_webhook(self):
+        webhook = SimpleNamespace(
+            name="Tinki Link Fixer",
+            token="tok",
+            send=AsyncMock(return_value=SimpleNamespace(id=778)),
+        )
+        parent_channel = SimpleNamespace(
+            id=10,
+            webhooks=AsyncMock(return_value=[webhook]),
+        )
+        thread_channel = SimpleNamespace(
+            id=11,
+            name="my-thread",
+            parent=parent_channel,
+            send=AsyncMock(),
+        )
+        message = make_message("https://x.com/user/status/42")
+        message.channel = thread_channel
+        message.author.display_name = "Whippy"
+        message.author.display_avatar = SimpleNamespace(url="https://cdn.discord/avatar.png")
+
+        await self.cog.on_message(message)
+
+        webhook.send.assert_awaited_once()
+        assert webhook.send.await_args.kwargs["thread"] is thread_channel
+        thread_channel.send.assert_not_awaited()
+        message.delete.assert_awaited_once()
+
+    async def test_author_can_delete_webhook_repost_with_x_reaction(self):
+        self.cog.bot.user = SimpleNamespace(id=999)
+        repost_msg = SimpleNamespace(
+            id=777,
+            author=SimpleNamespace(id=888, bot=True),
+            content="https://fixvx.com/user/status/1",
+            delete=AsyncMock(),
+        )
+        webhook = SimpleNamespace(
+            name="Tinki Link Fixer",
+            token="tok",
+            send=AsyncMock(return_value=repost_msg),
+        )
+        message = make_message("https://x.com/user/status/1")
+        message.author.id = 123
+        message.author.display_name = "Whippy"
+        message.author.display_avatar = SimpleNamespace(url="https://cdn.discord/avatar.png")
+        message.channel.id = 55
+        message.channel.webhooks = AsyncMock(return_value=[webhook])
+        message.channel.fetch_message = AsyncMock(return_value=repost_msg)
+        self.cog.bot.get_channel = MagicMock(return_value=message.channel)
+
+        await self.cog.on_message(message)
+
+        stranger_payload = SimpleNamespace(user_id=456, emoji="❌", channel_id=55, message_id=777)
+        await self.cog.on_raw_reaction_add(stranger_payload)
+        repost_msg.delete.assert_not_awaited()
+
+        author_payload = SimpleNamespace(user_id=123, emoji="❌", channel_id=55, message_id=777)
+        await self.cog.on_raw_reaction_add(author_payload)
+        repost_msg.delete.assert_awaited_once()
+
+    async def test_webhook_forbidden_falls_back_to_channel_send(self):
+        import discord
+
+        message = make_message("https://x.com/user/status/42")
+        message.channel.id = 88
+        message.channel.webhooks = AsyncMock(return_value=[])
+        message.channel.create_webhook = AsyncMock(
+            side_effect=discord.Forbidden(MagicMock(), "Missing Manage Webhooks")
+        )
+
+        await self.cog.on_message(message)
+
+        message.channel.send.assert_awaited_once()
+        assert "originally posted: https://fixvx.com/user/status/42" in message.channel.send.await_args.args[0]
+        message.delete.assert_awaited_once()
