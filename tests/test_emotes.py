@@ -401,3 +401,200 @@ class TestSpinnyCommands:
 
         ctx.send.assert_awaited_once()
         assert "permission" in ctx.send.call_args[0][0]
+
+
+class TestEmoteVaultAndPostNitroFallbacks:
+    def setup_method(self):
+        self.cog = make_emotes_cog()
+
+    @staticmethod
+    def _sample_png_bytes(size=(128, 128), color=(255, 100, 180, 255)):
+        image = Image.new("RGBA", size, color)
+        buf = io.BytesIO()
+        image.save(buf, format="PNG")
+        return buf.getvalue()
+
+    @staticmethod
+    def _sample_gif_bytes():
+        frames = [
+            Image.new("RGBA", (64, 64), (255, 0, 0, 255)),
+            Image.new("RGBA", (64, 64), (0, 255, 0, 255)),
+        ]
+        buf = io.BytesIO()
+        frames[0].save(buf, format="GIF", save_all=True, append_images=frames[1:], duration=[60, 60], loop=0)
+        return buf.getvalue()
+
+    async def test_dollar_and_colon_calls_send_vaulted_emote_and_tile_repeats(self):
+        await self.cog.vault.save_emote("retiredpog", raw_bytes=self._sample_png_bytes(), source="manual")
+
+        msg_single = make_message("$retiredpog")
+        msg_single.guild = SimpleNamespace(emojis=[], stickers=[])
+        await self.cog.on_message(msg_single)
+
+        msg_single.channel.send.assert_awaited_once()
+        single_file = msg_single.channel.send.await_args.kwargs["file"]
+        assert single_file.filename == "retiredpog.png"
+
+        # Standalone `:retiredpog: 3` without Nitro tiles 3 copies side-by-side
+        msg_colon = make_message(":retiredpog: 3")
+        msg_colon.guild = SimpleNamespace(emojis=[], stickers=[])
+        await self.cog.on_message(msg_colon)
+
+        msg_colon.channel.send.assert_awaited_once()
+        tiled_file = msg_colon.channel.send.await_args.kwargs["file"]
+        assert tiled_file.filename == "retiredpog_x3.png"
+        tiled_file.fp.seek(0)
+        tiled_img = Image.open(tiled_file.fp)
+        assert tiled_img.width > 96 * 3
+
+    async def test_boost_locked_guild_emoji_uses_vault_instead_of_broken_discord_tag(self):
+        locked = SimpleNamespace(
+            id=123456789012345678,
+            name="boostpog",
+            available=False,
+            animated=True,
+            url="https://cdn.discordapp.com/emojis/123456789012345678.gif",
+        )
+        locked.__str__ = lambda: "<a:boostpog:123456789012345678>"
+        message = make_message("$boostpog")
+        message.guild = SimpleNamespace(emojis=[locked], stickers=[])
+
+        with patch("utils.emote_vault.download_emote_bytes", new=AsyncMock(return_value=self._sample_gif_bytes())):
+            await self.cog.on_message(message)
+
+        message.channel.send.assert_awaited_once()
+        sent_file = message.channel.send.await_args.kwargs["file"]
+        assert sent_file.filename == "boostpog.gif"
+        assert self.cog.vault.has_cached_file("boostpog")
+
+    async def test_dollar_emote_falls_back_to_7tv_exact_match_when_not_on_server_or_vault(self):
+        message = make_message("$catJAM")
+        message.guild = SimpleNamespace(emojis=[], stickers=[])
+        emote = SimpleNamespace(id="1", name="catJAM", host_url="//cdn.7tv.app/emote/catjam", owner_username="u")
+
+        session = MagicMock()
+        session.__aenter__ = AsyncMock(return_value=session)
+        session.__aexit__ = AsyncMock(return_value=None)
+
+        with patch("cogs.emotes.aiohttp.ClientSession", return_value=session), \
+             patch.object(self.cog, "_search_7tv_page", new=AsyncMock(return_value=[emote])), \
+             patch.object(self.cog, "_resolve_7tv_media_url", new=AsyncMock(return_value="https://cdn.7tv.app/emote/catjam/2x.gif")):
+            await self.cog.on_message(message)
+
+        message.channel.send.assert_awaited_once_with("https://cdn.7tv.app/emote/catjam/2x.gif", silent=True)
+
+    async def test_saveemote_bulk_archives_nitro_custom_emojis(self):
+        ctx = make_ctx()
+        ctx.message = SimpleNamespace(reference=None, attachments=[], stickers=[])
+
+        with patch("utils.emote_vault.download_emote_bytes", new=AsyncMock(return_value=self._sample_png_bytes())):
+            await self.cog.save_emote.callback(
+                self.cog,
+                ctx,
+                raw_args="<:first_nitro:111111111111111111> <a:second_nitro:222222222222222222>",
+            )
+
+        ctx.send.assert_awaited_once()
+        reply = ctx.send.await_args.args[0]
+        assert "Saved 2 emote(s) to the Emote Vault" in reply
+        assert self.cog.vault.has_cached_file("first_nitro")
+        assert self.cog.vault.has_cached_file("second_nitro")
+
+    async def test_saveemote_saves_custom_alias_from_url(self):
+        ctx = make_ctx()
+        ctx.message = SimpleNamespace(reference=None, attachments=[], stickers=[])
+
+        with patch("utils.emote_vault.download_emote_bytes", new=AsyncMock(return_value=self._sample_png_bytes())):
+            await self.cog.save_emote.callback(
+                self.cog,
+                ctx,
+                raw_args="myalias https://example.com/emote.png",
+            )
+
+        ctx.send.assert_awaited_once()
+        assert "`:myalias:`" in ctx.send.await_args.args[0]
+        assert self.cog.vault.has_cached_file("myalias")
+
+    async def test_syncemotes_archives_active_and_boost_locked_guild_emojis(self):
+        e1 = SimpleNamespace(id=111111111111111111, name="active_one", available=True, animated=False, url="")
+        e2 = SimpleNamespace(id=222222222222222222, name="locked_two", available=False, animated=True, url="")
+        self.cog.bot.guilds = [SimpleNamespace(emojis=[e1, e2])]
+        ctx = make_ctx()
+
+        with patch("utils.emote_vault.download_emote_bytes", new=AsyncMock(return_value=self._sample_png_bytes())):
+            await self.cog.sync_emotes.callback(self.cog, ctx)
+
+        ctx.send.assert_awaited_once()
+        sent = ctx.send.await_args.args[0]
+        assert "`2` newly archived" in sent
+        assert "`1` boost-locked" in sent
+        assert len(self.cog.vault) == 2
+
+    async def test_vaultemotes_reports_empty_and_lists_entries(self):
+        ctx = make_ctx()
+        await self.cog.vault_emotes.callback(self.cog, ctx)
+        assert "Emote Vault is empty" in ctx.send.await_args.args[0]
+
+        await self.cog.vault.save_emote("saved_one", raw_bytes=self._sample_png_bytes(), source="manual")
+        menu = MagicMock()
+        menu.start = AsyncMock()
+        with patch("cogs.emotes.EmotesMenu", return_value=menu):
+            await self.cog.vault_emotes.callback(self.cog, ctx)
+        menu.start.assert_awaited_once_with(ctx)
+
+    async def test_allemotes_includes_locked_and_vault_emotes(self):
+        locked = SimpleNamespace(name="locked_slot", available=False)
+        await self.cog.vault.save_emote("vault_only", raw_bytes=self._sample_png_bytes(), source="manual")
+        ctx = make_ctx()
+        ctx.guild = SimpleNamespace(emojis=[locked])
+        captured = {}
+
+        def fake_source(items, per_page):
+            captured["items"] = items
+            return MagicMock()
+
+        menu = MagicMock(start=AsyncMock())
+        with patch("cogs.emotes.EmoteListSource", side_effect=fake_source), \
+             patch("cogs.emotes.EmotesMenu", return_value=menu):
+            await self.cog.all_emotes.callback(self.cog, ctx)
+
+        joined = "\n".join(captured["items"])
+        assert "locked_slot" in joined and "boost-locked" in joined
+        assert "vault_only" in joined and "vault/static" in joined
+
+    async def test_deleteemote_checks_permissions_and_removes_entry(self):
+        await self.cog.vault.save_emote("bye_emote", raw_bytes=self._sample_png_bytes(), source="manual")
+
+        denied_ctx = make_ctx()
+        denied_ctx.author = SimpleNamespace(id=999999, name="stranger", guild_permissions=SimpleNamespace(manage_emojis_and_stickers=False, administrator=False))
+        await self.cog.delete_emote.callback(self.cog, denied_ctx, "bye_emote")
+        assert "permission" in denied_ctx.send.await_args.args[0]
+        assert self.cog.vault.has_cached_file("bye_emote")
+
+        admin_ctx = make_ctx()
+        admin_ctx.author = SimpleNamespace(id=0, name="whiptail", guild_permissions=None)
+        with patch("cogs.emotes.USER_WHIPTAIL_ID", None):
+            await self.cog.delete_emote.callback(self.cog, admin_ctx, "bye_emote")
+        assert "Removed `:bye_emote:`" in admin_ctx.send.await_args.args[0]
+        assert not self.cog.vault.has_cached_file("bye_emote")
+
+    async def test_7tv_picker_save_button_stores_emote_in_vault(self):
+        from cogs.emotes import SevenTvEmoteBrowserView
+
+        ctx = make_ctx()
+        ctx.author.id = 42
+        session = MagicMock()
+        session.close = AsyncMock()
+        emote = SimpleNamespace(id="1", name="PepeJam", host_url="//cdn.7tv.app/emote/pepejam", owner_username="u")
+        view = SevenTvEmoteBrowserView(self.cog, ctx, "pepejam", 2, session, [emote], True)
+        interaction = MagicMock()
+        interaction.user.id = 42
+        interaction.response.send_message = AsyncMock()
+
+        with patch.object(self.cog, "_resolve_7tv_media_url", new=AsyncMock(return_value="https://cdn.7tv.app/emote/pepejam/2x.gif")), \
+             patch("utils.emote_vault.download_emote_bytes", new=AsyncMock(return_value=self._sample_gif_bytes())):
+            await view.save_selected.callback(interaction)
+
+        interaction.response.send_message.assert_awaited_once()
+        assert "Saved `:PepeJam:`" in interaction.response.send_message.await_args.args[0]
+        assert self.cog.vault.has_cached_file("pepejam")

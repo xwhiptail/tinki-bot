@@ -510,10 +510,14 @@ For infrastructure cost control outside the bot runtime, use the repo maintenanc
 
 ### Emotes And Stickers
 
-- `$<emote_name> [count]` - send a named emote as the bot
-- `$randomemote [count]` - send a random emote as the bot
-- `!allemotes` - list the current server's emotes
-- `!emote <name> [1x-4x]` - search 7TV via direct API calls, open a picker for up to 10 matches per page, preview animated emotes in the result grid, then pick a size and send
+- `$<emote_name> [count]` or `:<emote_name>: [count]` - send an active server emote, boost-locked emote, archived Emote Vault entry, or exact 7TV match (works without Nitro, including multi-emote tiled strips)
+- `$randomemote [count]` - send a random server or vaulted emote as the bot
+- `!allemotes` - list the current server's active, boost-locked, and vaulted emotes
+- `!vaultemotes` - list all emotes archived in Tinki's persistent Emote Vault
+- `!saveemote [name] [emote|url]` - archive one or many custom Nitro emotes, URLs, attachments, or stickers into `data/emote_vault/`
+- `!syncemotes` - archive all server emotes (including boost-locked slots) into the Emote Vault
+- `!deleteemote <name>` - remove a saved emote from the Emote Vault (admin/whiptail)
+- `!emote <name> [1x-4x]` - search 7TV via direct API calls, open a picker for up to 10 matches per page, preview animated emotes in the result grid, pick a size, and send or save to the Emote Vault
 - `!spinny @user` - enable SPINNY sticker grinding for a user
 - `!stopspinny @user|username` - disable SPINNY sticker grinding
 - `!silentspinny <username>` - enable silent grinding by username for whiptail only

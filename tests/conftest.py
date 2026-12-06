@@ -51,3 +51,24 @@ def isolate_reminders_database_file(tmp_path, monkeypatch):
         monkeypatch.setattr(reminders_module, "DATABASE_FILE", str(db_file), raising=False)
 
     return db_file
+
+
+@pytest.fixture(autouse=True)
+def isolate_emote_vault_files(tmp_path, monkeypatch):
+    import config  # after TINKI_DATA_DIR is redirected above
+
+    vault_file = tmp_path / "emote_vault.json"
+    vault_dir = tmp_path / "emote_vault"
+    grinding_file = tmp_path / "grinding_state.json"
+
+    monkeypatch.setattr(config, "EMOTE_VAULT_FILE", str(vault_file), raising=False)
+    monkeypatch.setattr(config, "EMOTE_VAULT_DIR", vault_dir, raising=False)
+    monkeypatch.setattr(config, "GRINDING_STATE_FILE", str(grinding_file), raising=False)
+
+    if "cogs.emotes" in sys.modules:
+        emotes_module = sys.modules["cogs.emotes"]
+        monkeypatch.setattr(emotes_module, "EMOTE_VAULT_FILE", str(vault_file), raising=False)
+        monkeypatch.setattr(emotes_module, "EMOTE_VAULT_DIR", vault_dir, raising=False)
+        monkeypatch.setattr(emotes_module, "GRINDING_STATE_FILE", str(grinding_file), raising=False)
+
+    return vault_file, vault_dir

@@ -2,6 +2,7 @@ import asyncio
 import io
 import json
 import logging
+import os
 import random
 import re
 import time
@@ -16,12 +17,30 @@ prepare_fuzzywuzzy_runtime()
 from fuzzywuzzy import process
 from PIL import Image, ImageDraw, ImageSequence
 
-from config import GRINDING_STATE_FILE, STICKER_SPINNY, USER_WHIPTAIL_ID, user_matches
+from config import (
+    EMOTE_VAULT_DIR,
+    EMOTE_VAULT_FILE,
+    GRINDING_STATE_FILE,
+    STICKER_SPINNY,
+    USER_WHIPTAIL_ID,
+    user_matches,
+)
 from utils.atomic_json import write_json_atomic
+from utils.emote_vault import (
+    EmoteVault,
+    clean_emote_display_name,
+    discord_emoji_cdn_url,
+    download_emote_bytes,
+    extract_custom_emojis,
+    normalize_emote_key,
+)
 
 EMOTE_SUGGESTION_DISMISS_EMOJI = "\u274c"
+EMOTE_BROWSER_SAVE_EMOJI = "\U0001f4be"
 EMOTE_BROWSER_MORE_EMOJI = "\U0001f4c4"
 EMOTE_BROWSER_CANCEL_EMOJI = "\u274c"
+NUMBER_REACTION_EMOJIS = ("1\ufe0f\u20e3", "2\ufe0f\u20e3", "3\ufe0f\u20e3", "4\ufe0f\u20e3", "5\ufe0f\u20e3")
+HTTP_TIMEOUT_SECONDS = 10
 EMOTE_BROWSER_COLOR = 0x55A7F7
 EMOTE_BROWSER_PAGE_SIZE = 10
 EMOTE_BROWSER_ANIMATED_MAX_BYTES = 7_500_000
@@ -29,8 +48,11 @@ EMOTE_BROWSER_ANIMATED_MAX_FRAMES = 24
 EMOTE_BROWSER_ANIMATED_FALLBACK_NOTICE = "Animated preview unavailable; showing static grid."
 # Discord custom emoji names are 2-32 chars of letters, digits, and underscores.
 DOLLAR_EMOTE_NAME_PATTERN = re.compile(r"^\w{2,32}$", re.ASCII)
+# Standalone `:emotename:` or `:emotename: 3` sent as plain text when user lacks Nitro.
+COLON_EMOTE_CALL_PATTERN = re.compile(r"^:([A-Za-z0-9_]{2,32}):(?:\s+(\d+))?$")
 # Money amounts like $250, $10k, $1,000, $4.99 should never trigger emote lookups.
 DOLLAR_AMOUNT_PATTERN = re.compile(r"^\d+(?:[.,]\d+)*[kmb]?$", re.IGNORECASE)
+DIRECT_IMAGE_URL_PATTERN = re.compile(r"https?://\S+", re.IGNORECASE)
 
 
 def parse_dollar_emote_name(content):
@@ -44,6 +66,19 @@ def parse_dollar_emote_name(content):
     if DOLLAR_AMOUNT_PATTERN.match(name) or not DOLLAR_EMOTE_NAME_PATTERN.match(name):
         return None
     return name
+
+
+def parse_colon_emote_call(content):
+    """Return `(name, repeat_times)` for standalone `:name:` or `:name: N`, else None."""
+    if not content:
+        return None
+    match = COLON_EMOTE_CALL_PATTERN.match(content.strip())
+    if not match:
+        return None
+    name = match.group(1)
+    repeat_raw = match.group(2)
+    repeat_times = int(repeat_raw) if repeat_raw else 1
+    return name, repeat_times
 
 
 SEVENTV_GQL_ENDPOINT = "https://7tv.io/v3/gql"
@@ -225,6 +260,32 @@ class SevenTvEmoteBrowserView(discord.ui.View):
         await self.ctx.send(url)
         await self._finish()
 
+    @discord.ui.button(label="Save", emoji=EMOTE_BROWSER_SAVE_EMOJI, style=discord.ButtonStyle.secondary, row=2)
+    async def save_selected(self, interaction: discord.Interaction, button: discord.ui.Button):
+        chosen = self.emotes[self.selected_index]
+        safe_name = clean_emote_display_name(chosen.name) or clean_emote_display_name(self.emote_name)
+        if not safe_name:
+            await interaction.response.send_message(
+                "Couldn't derive a valid vault name for this emote; use `!saveemote <name> <url>`.",
+                ephemeral=True,
+            )
+            return
+        url = await self.cog._resolve_7tv_media_url(self.session, chosen, 2, self.ext_cache)
+        entry = await self.cog.vault.save_emote(
+            safe_name,
+            url=url,
+            source="7tv",
+            overwrite=True,
+            session=self.session,
+        )
+        if entry:
+            await interaction.response.send_message(
+                f"Saved `:{entry['name']}:` to the Emote Vault! Call it with `${entry['name']}` or `:{entry['name']}:`.",
+                ephemeral=True,
+            )
+        else:
+            await interaction.response.send_message("Failed to download emote into the vault.", ephemeral=True)
+
     @discord.ui.button(label="More", emoji=EMOTE_BROWSER_MORE_EMOJI, style=discord.ButtonStyle.secondary, row=2)
     async def more(self, interaction: discord.Interaction, button: discord.ui.Button):
         try:
@@ -288,16 +349,81 @@ class Emotes(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         self.sticker_users = self._load_grinding_state()
+        self.vault = EmoteVault(EMOTE_VAULT_FILE, EMOTE_VAULT_DIR)
+        self._vault_sync_lock = asyncio.Lock()
+        self._initial_sync_scheduled = False
 
     def _load_grinding_state(self) -> dict:
         try:
-            with open(GRINDING_STATE_FILE, 'r') as f:
+            with open(GRINDING_STATE_FILE, 'r', encoding='utf-8') as f:
                 return json.load(f)
         except (FileNotFoundError, json.JSONDecodeError):
             return {}
 
     def _save_grinding_state(self):
         write_json_atomic(GRINDING_STATE_FILE, self.sticker_users)
+
+    @commands.Cog.listener()
+    async def on_ready(self):
+        if not self._initial_sync_scheduled:
+            self._initial_sync_scheduled = True
+            asyncio.create_task(self.sync_guild_emotes_to_vault())
+
+    async def sync_guild_emotes_to_vault(self) -> tuple[int, int, int]:
+        """Archive all guild emojis (both active and boost-locked) into the persistent vault."""
+        async with self._vault_sync_lock:
+            added = 0
+            locked_seen = 0
+            timeout = aiohttp.ClientTimeout(total=HTTP_TIMEOUT_SECONDS)
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                for guild in getattr(self.bot, "guilds", ()):
+                    for emoji in getattr(guild, "emojis", ()):
+                        name = getattr(emoji, "name", "")
+                        emoji_id = getattr(emoji, "id", None)
+                        if not name or emoji_id is None:
+                            continue
+                        is_available = bool(getattr(emoji, "available", True))
+                        if not is_available:
+                            locked_seen += 1
+                        if self.vault.has_cached_file(name):
+                            continue
+                        animated = bool(getattr(emoji, "animated", False))
+                        url = str(getattr(emoji, "url", "") or discord_emoji_cdn_url(str(emoji_id), animated))
+                        saved = await self.vault.save_emote(
+                            name,
+                            url=url,
+                            emoji_id=str(emoji_id),
+                            animated=animated,
+                            source="guild",
+                            overwrite=False,
+                            session=session,
+                        )
+                        if saved:
+                            added += 1
+            return added, locked_seen, len(self.vault)
+
+    async def _harvest_custom_emojis_from_text(self, text: str) -> int:
+        """Passively archive custom Discord emojis used in chat (including external Nitro emotes)."""
+        tokens = [t for t in extract_custom_emojis(text) if not self.vault.has_cached_file(t[1])]
+        if not tokens:
+            return 0
+        saved_count = 0
+        timeout = aiohttp.ClientTimeout(total=HTTP_TIMEOUT_SECONDS)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            for animated, name, emoji_id in tokens:
+                url = discord_emoji_cdn_url(emoji_id, animated)
+                saved = await self.vault.save_emote(
+                    name,
+                    url=url,
+                    emoji_id=emoji_id,
+                    animated=animated,
+                    source="nitro",
+                    overwrite=False,
+                    session=session,
+                )
+                if saved:
+                    saved_count += 1
+        return saved_count
 
     def _parse_emote_size(self, raw_size):
         if raw_size is None:
@@ -599,20 +725,139 @@ class Emotes(commands.Cog):
         else:
             await ctx.send("Could not find the user you mentioned.")
 
+    def _find_guild_emoji(self, guild_emojis, name: str, *, available_only: bool = True):
+        if not guild_emojis:
+            return None
+        candidates = [
+            e for e in guild_emojis
+            if (not available_only) or getattr(e, "available", True)
+        ]
+        exact = discord.utils.get(candidates, name=name)
+        if exact is not None:
+            return exact
+        lowered = name.lower()
+        return discord.utils.find(lambda e: getattr(e, "name", "").lower() == lowered, candidates)
+
+    def _find_locked_emoji(self, current_guild, name: str):
+        pools = []
+        if current_guild is not None:
+            pools.extend(getattr(current_guild, "emojis", ()))
+        for guild in getattr(self.bot, "guilds", ()):
+            pools.extend(getattr(guild, "emojis", ()))
+        locked = [e for e in pools if getattr(e, "available", True) is False]
+        return self._find_guild_emoji(locked, name, available_only=False)
+
+    async def _send_vault_entry(self, channel, entry: dict, repeat_times: int) -> bool:
+        file_obj = await self.vault.build_discord_file(entry, repeat_times=repeat_times)
+        if file_obj is not None:
+            await channel.send(file=file_obj, silent=True)
+            return True
+        if entry.get("url"):
+            await channel.send(entry["url"], silent=True)
+            return True
+        return False
+
+    async def _try_7tv_exact_fallback(self, channel, emote_name: str, repeat_times: int) -> bool:
+        timeout = aiohttp.ClientTimeout(total=HTTP_TIMEOUT_SECONDS)
+        try:
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                emotes = await self._search_7tv_page(session, emote_name, 1, exact_match=True, limit=5)
+                if not emotes:
+                    return False
+                chosen = next((e for e in emotes if e.name == emote_name), None) or next(
+                    (e for e in emotes if e.name.lower() == emote_name.lower()), emotes[0]
+                )
+                url = await self._resolve_7tv_media_url(session, chosen, 2, {})
+                if repeat_times > 1:
+                    saved = await self.vault.save_emote(
+                        clean_emote_display_name(chosen.name) or emote_name,
+                        url=url,
+                        source="7tv",
+                        overwrite=False,
+                        session=session,
+                    )
+                    if saved and await self._send_vault_entry(channel, saved, repeat_times):
+                        return True
+                await channel.send(url, silent=True)
+                return True
+        except Exception:
+            logging.debug("7TV fallback lookup failed for %s", emote_name, exc_info=True)
+            return False
+
+    async def _resolve_and_send_emote(self, message, emote_name: str, repeat_times: int) -> bool:
+        """Resolve an emote across active server -> Emote Vault -> boost-locked -> 7TV exact match."""
+        guild_emojis = getattr(message.guild, "emojis", ()) if message.guild else ()
+        emote = self._find_guild_emoji(guild_emojis, emote_name, available_only=True)
+        if emote:
+            await message.channel.send((str(emote) * repeat_times)[:2000], silent=True)
+            return True
+
+        all_available = [e for guild in self.bot.guilds for e in guild.emojis if getattr(e, "available", True)]
+        emote = self._find_guild_emoji(all_available, emote_name, available_only=True)
+        if emote:
+            await message.channel.send((str(emote) * repeat_times)[:2000], silent=True)
+            return True
+
+        # Saved / archived / post-Nitro vault emote
+        vault_entry = self.vault.get(emote_name)
+        if vault_entry and await self._send_vault_entry(message.channel, vault_entry, repeat_times):
+            return True
+
+        # Server emoji locked after losing Nitro Server Boosts (`available == False`)
+        locked_emote = self._find_locked_emoji(message.guild, emote_name)
+        if locked_emote is not None:
+            emoji_id = str(getattr(locked_emote, "id", ""))
+            animated = bool(getattr(locked_emote, "animated", False))
+            url = str(getattr(locked_emote, "url", "") or discord_emoji_cdn_url(emoji_id, animated))
+            saved = await self.vault.save_emote(
+                locked_emote.name,
+                url=url,
+                emoji_id=emoji_id,
+                animated=animated,
+                source="guild",
+                overwrite=False,
+            )
+            if saved and await self._send_vault_entry(message.channel, saved, repeat_times):
+                return True
+            if url:
+                await message.channel.send(url, silent=True)
+                return True
+
+        # Exact-name 7TV emote fallback
+        if await self._try_7tv_exact_fallback(message.channel, emote_name, repeat_times):
+            return True
+
+        return False
+
     @commands.Cog.listener()
     async def on_message(self, message):
         if message.author.bot:
             return
 
-        content = message.content
+        content = message.content or ""
 
         # Send SPINNY sticker to users with grinding active
-        if str(message.author.id) in self.sticker_users:
+        if message.guild and str(message.author.id) in self.sticker_users:
             sticker = discord.utils.get(message.guild.stickers, name=STICKER_SPINNY)
-            if sticker:
+            if sticker and getattr(sticker, "available", True):
                 await message.channel.send(stickers=[sticker], silent=True)
             else:
-                await message.channel.send(f"Sticker '{STICKER_SPINNY}' not found.")
+                vault_spinny = self.vault.get(STICKER_SPINNY)
+                if not (vault_spinny and await self._send_vault_entry(message.channel, vault_spinny, 1)):
+                    await message.channel.send(f"Sticker '{STICKER_SPINNY}' not found.")
+
+        # Passively harvest any custom Discord emojis (including external Nitro emotes) into the vault
+        if not content.startswith("!saveemote") and "<" in content and ":" in content:
+            if any(not self.vault.has_cached_file(name) for _, name, _ in extract_custom_emojis(content)):
+                asyncio.create_task(self._harvest_custom_emojis_from_text(content))
+
+        # Standalone `:emotename:` or `:emotename: N` fallback for non-Nitro users
+        colon_call = parse_colon_emote_call(content)
+        if colon_call is not None:
+            colon_name, colon_repeat = colon_call
+            if 1 <= colon_repeat <= 24:
+                await self._resolve_and_send_emote(message, colon_name, colon_repeat)
+            return
 
         # $ emote commands
         if parse_dollar_emote_name(content) is None:
@@ -631,55 +876,105 @@ class Emotes(commands.Cog):
             return
 
         if emote_name == "randomemote":
-            available = [e for guild in self.bot.guilds for e in guild.emojis if e.available]
-            if not available:
-                await message.channel.send("No emotes found on any server.")
+            available = [e for guild in self.bot.guilds for e in guild.emojis if getattr(e, "available", True)]
+            if available:
+                slot_msg = await message.channel.send(str(available[0]))
+                start = time.time()
+                while time.time() - start < 5:
+                    await slot_msg.edit(content=str(random.choice(available)))
+                    await asyncio.sleep(0.5)
+                await slot_msg.edit(content=(str(random.choice(available)) * repeat_times)[:2000])
                 return
-            slot_msg = await message.channel.send(str(available[0]))
-            start = time.time()
-            while time.time() - start < 5:
-                await slot_msg.edit(content=str(random.choice(available)))
-                await asyncio.sleep(0.5)
-            await slot_msg.edit(content=(str(random.choice(available)) * repeat_times)[:2000])
+            vault_entries = self.vault.entries()
+            if vault_entries:
+                await self._send_vault_entry(message.channel, random.choice(vault_entries), repeat_times)
+                return
+            await message.channel.send("No emotes found on any server.")
             return
 
-        emote = discord.utils.get(message.guild.emojis, name=emote_name)
-        if emote:
-            await message.channel.send((str(emote) * repeat_times)[:2000], silent=True)
+        if await self._resolve_and_send_emote(message, emote_name, repeat_times):
             return
 
-        all_emotes = [e for guild in self.bot.guilds for e in guild.emojis if e.available]
-        emote = discord.utils.find(lambda e: e.name == emote_name, all_emotes)
-        if emote:
-            await message.channel.send((str(emote) * repeat_times)[:2000], silent=True)
-            return
+        # Fuzzy match suggestions across active server emotes + Emote Vault
+        all_emotes = [e for guild in self.bot.guilds for e in guild.emojis if getattr(e, "available", True)]
+        active_by_lower = {e.name.lower(): e for e in all_emotes}
+        candidate_pool = {}
+        for e in all_emotes:
+            candidate_pool[e.name.lower()] = e.name
+        for v_name in self.vault.names():
+            candidate_pool.setdefault(v_name.lower(), v_name)
 
-        # Fuzzy match suggestions
-        all_names = [e.name for e in all_emotes]
-        closest = process.extract(emote_name, all_names, limit=5)
+        all_names = list(candidate_pool.values())
+        closest = process.extract(emote_name, all_names, limit=5) if all_names else []
         if not closest:
             await message.channel.send(f'No emote found with the name "{emote_name}".')
             return
 
+        matched_names = [m[0] for m in closest]
+        all_are_active = all(name.lower() in active_by_lower for name in matched_names)
+
+        if all_are_active:
+            suggestion_msg = await message.channel.send(
+                f"Did you mean...? (React with the correct emote or {EMOTE_SUGGESTION_DISMISS_EMOJI} to dismiss)"
+            )
+            valid_reactions = []
+            for name in matched_names:
+                match_emote = active_by_lower.get(name.lower())
+                if match_emote:
+                    await suggestion_msg.add_reaction(match_emote)
+                    valid_reactions.append(str(match_emote))
+            await suggestion_msg.add_reaction(EMOTE_SUGGESTION_DISMISS_EMOJI)
+
+            def check(reaction, user):
+                return (
+                    user == message.author
+                    and reaction.message.id == suggestion_msg.id
+                    and (str(reaction.emoji) in valid_reactions or str(reaction.emoji) == EMOTE_SUGGESTION_DISMISS_EMOJI)
+                )
+
+            try:
+                reaction, _ = await self.bot.wait_for('reaction_add', timeout=60.0, check=check)
+            except asyncio.TimeoutError:
+                await suggestion_msg.delete()
+                await message.channel.send("Suggestion timeout. Please try the command again.")
+                return
+
+            if str(reaction.emoji) == EMOTE_SUGGESTION_DISMISS_EMOJI:
+                await suggestion_msg.delete()
+                try:
+                    await message.delete()
+                except (discord.Forbidden, discord.NotFound, discord.HTTPException):
+                    pass
+                await message.channel.send("None selected... cleaning up...", delete_after=5.0)
+            else:
+                await message.channel.send((str(reaction.emoji) * repeat_times)[:2000], silent=True)
+                await suggestion_msg.delete()
+            return
+
+        # Mixed or vault-only suggestions: use numbered reactions since vault emotes aren't guild reactions
+        choice_lines = [
+            f"{NUMBER_REACTION_EMOJIS[idx]} `:{name}:`"
+            for idx, name in enumerate(matched_names[:len(NUMBER_REACTION_EMOJIS)])
+        ]
         suggestion_msg = await message.channel.send(
-            f"Did you mean...? (React with the correct emote or {EMOTE_SUGGESTION_DISMISS_EMOJI} to dismiss)"
+            "Did you mean...?\n"
+            + "\n".join(choice_lines)
+            + f"\n(React with a number or {EMOTE_SUGGESTION_DISMISS_EMOJI} to dismiss)"
         )
-        for match, score in closest:
-            match_emote = discord.utils.get(all_emotes, name=match)
-            if match_emote:
-                await suggestion_msg.add_reaction(match_emote)
+        used_numbers = NUMBER_REACTION_EMOJIS[:len(choice_lines)]
+        for num_emoji in used_numbers:
+            await suggestion_msg.add_reaction(num_emoji)
         await suggestion_msg.add_reaction(EMOTE_SUGGESTION_DISMISS_EMOJI)
 
-        def check(reaction, user):
+        def num_check(reaction, user):
             return (
                 user == message.author
                 and reaction.message.id == suggestion_msg.id
-                and (str(reaction.emoji) in [str(discord.utils.get(all_emotes, name=m[0])) for m in closest]
-                     or str(reaction.emoji) == EMOTE_SUGGESTION_DISMISS_EMOJI)
+                and (str(reaction.emoji) in used_numbers or str(reaction.emoji) == EMOTE_SUGGESTION_DISMISS_EMOJI)
             )
 
         try:
-            reaction, _ = await self.bot.wait_for('reaction_add', timeout=60.0, check=check)
+            reaction, _ = await self.bot.wait_for('reaction_add', timeout=60.0, check=num_check)
         except asyncio.TimeoutError:
             await suggestion_msg.delete()
             await message.channel.send("Suggestion timeout. Please try the command again.")
@@ -687,21 +982,181 @@ class Emotes(commands.Cog):
 
         if str(reaction.emoji) == EMOTE_SUGGESTION_DISMISS_EMOJI:
             await suggestion_msg.delete()
-            await message.delete()
+            try:
+                await message.delete()
+            except (discord.Forbidden, discord.NotFound, discord.HTTPException):
+                pass
             await message.channel.send("None selected... cleaning up...", delete_after=5.0)
         else:
-            await message.channel.send((str(reaction.emoji) * repeat_times)[:2000], silent=True)
+            picked_idx = used_numbers.index(str(reaction.emoji))
+            picked_name = matched_names[picked_idx]
+            await self._resolve_and_send_emote(message, picked_name, repeat_times)
             await suggestion_msg.delete()
 
     @commands.command(name='allemotes')
     async def all_emotes(self, ctx):
-        emotes = ctx.guild.emojis
-        if not emotes:
+        guild_emotes = list(getattr(ctx.guild, "emojis", ())) if ctx.guild else []
+        guild_names_lower = {getattr(e, "name", "").lower() for e in guild_emotes}
+        vault_only = [e for e in self.vault.entries() if e.get("name", "").lower() not in guild_names_lower]
+
+        if not guild_emotes and not vault_only:
             await ctx.send("No emotes found on the server.")
             return
-        emotes_list = [f"{e} :`:{e.name}:`" for e in emotes]
+
+        emotes_list = []
+        for e in guild_emotes:
+            if getattr(e, "available", True):
+                emotes_list.append(f"{e} :`:{e.name}:`")
+            else:
+                emotes_list.append(f"\U0001f512 `:{e.name}:` (boost-locked — call with `${e.name}`)")
+        for entry in vault_only:
+            tag = "anim" if entry.get("animated") else "static"
+            emotes_list.append(f"\U0001f4e6 `:{entry['name']}:` (vault/{tag} — call with `${entry['name']}`)")
+
         pages = EmotesMenu(source=EmoteListSource(emotes_list, per_page=10))
         await pages.start(ctx)
+
+    @commands.command(name='vaultemotes')
+    async def vault_emotes(self, ctx):
+        """List all archived emotes stored in Tinki's Emote Vault."""
+        entries = self.vault.entries()
+        if not entries:
+            await ctx.send("The Emote Vault is empty. Use `!saveemote` or `!syncemotes` to archive emotes.")
+            return
+        items = [
+            f"\U0001f4e6 `:{e['name']}:` ({'GIF' if e.get('animated') else 'PNG'}, {e.get('source', 'vault')}) — `${e['name']}`"
+            for e in entries
+        ]
+        pages = EmotesMenu(source=EmoteListSource(items, per_page=10))
+        await pages.start(ctx)
+
+    @commands.command(name='syncemotes')
+    async def sync_emotes(self, ctx):
+        """Archive all server emotes (including boost-locked slots) into the Emote Vault."""
+        added, locked_seen, total = await self.sync_guild_emotes_to_vault()
+        await ctx.send(
+            f"Emote Vault synced: `{added}` newly archived, `{locked_seen}` boost-locked server slot(s) seen, `{total}` total in vault."
+        )
+
+    async def _fetch_replied_message(self, ctx):
+        ref = getattr(ctx.message, "reference", None)
+        if ref is None or getattr(ref, "message_id", None) is None:
+            return None
+        resolved = getattr(ref, "resolved", None)
+        if resolved is not None and hasattr(resolved, "content"):
+            return resolved
+        try:
+            return await ctx.channel.fetch_message(ref.message_id)
+        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+            return None
+
+    @commands.command(name='saveemote')
+    async def save_emote(self, ctx, *, raw_args: str = ""):
+        """Save one or more custom emojis, image URLs, attachments, or stickers to the Emote Vault."""
+        raw_args = (raw_args or "").strip()
+        replied = await self._fetch_replied_message(ctx)
+
+        # Collect custom Discord `<:name:id>` / `<a:name:id>` tokens from args + replied message
+        arg_emojis = extract_custom_emojis(raw_args)
+        reply_emojis = extract_custom_emojis(getattr(replied, "content", "") or "") if replied else []
+
+        # Strip custom emoji tokens out of raw_args to check if a custom alias name was provided
+        stripped_words = re.sub(r"<a?:[A-Za-z0-9_]{2,32}:\d{15,22}>", " ", raw_args).split()
+
+        custom_tokens = arg_emojis or reply_emojis
+        if custom_tokens:
+            timeout = aiohttp.ClientTimeout(total=HTTP_TIMEOUT_SECONDS)
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                # Single custom emoji with an explicit alias: `!saveemote myalias <:orig:123>`
+                if len(custom_tokens) == 1 and len(stripped_words) == 1 and clean_emote_display_name(stripped_words[0]):
+                    animated, _, emoji_id = custom_tokens[0]
+                    alias = clean_emote_display_name(stripped_words[0])
+                    saved = await self.vault.save_emote(
+                        alias,
+                        url=discord_emoji_cdn_url(emoji_id, animated),
+                        emoji_id=emoji_id,
+                        animated=animated,
+                        source="manual",
+                        overwrite=True,
+                        session=session,
+                    )
+                    if saved:
+                        await ctx.send(f"Saved `:{saved['name']}:` to the Emote Vault! Call it with `${saved['name']}` or `:{saved['name']}:`.")
+                    else:
+                        await ctx.send("Couldn't download that emote into the vault.")
+                    return
+
+                # Bulk or single custom emoji save using each emoji's own name
+                saved_names = []
+                for animated, name, emoji_id in custom_tokens:
+                    saved = await self.vault.save_emote(
+                        name,
+                        url=discord_emoji_cdn_url(emoji_id, animated),
+                        emoji_id=emoji_id,
+                        animated=animated,
+                        source="manual",
+                        overwrite=True,
+                        session=session,
+                    )
+                    if saved:
+                        saved_names.append(f"`:{saved['name']}:`")
+                if saved_names:
+                    preview = ", ".join(saved_names[:20])
+                    extra = f" (+{len(saved_names) - 20} more)" if len(saved_names) > 20 else ""
+                    await ctx.send(f"Saved {len(saved_names)} emote(s) to the Emote Vault: {preview}{extra}")
+                else:
+                    await ctx.send("Couldn't download those emotes into the vault.")
+                return
+
+        # Otherwise save from `<name> <url>`, `<name>` + attachment, or replied attachment/sticker
+        url_match = DIRECT_IMAGE_URL_PATTERN.search(raw_args)
+        url = url_match.group(0) if url_match else ""
+        remaining_words = DIRECT_IMAGE_URL_PATTERN.sub(" ", raw_args).split()
+        alias = clean_emote_display_name(remaining_words[0]) if remaining_words else None
+
+        attachments = list(getattr(ctx.message, "attachments", None) or ())
+        if not attachments and replied is not None:
+            attachments = list(getattr(replied, "attachments", None) or ())
+        stickers = list(getattr(ctx.message, "stickers", None) or ())
+        if not stickers and replied is not None:
+            stickers = list(getattr(replied, "stickers", None) or ())
+
+        if not url and attachments:
+            url = attachments[0].url
+            if not alias:
+                stem = os.path.splitext(getattr(attachments[0], "filename", ""))[0]
+                alias = clean_emote_display_name(stem)
+        elif not url and stickers:
+            url = getattr(stickers[0], "url", "")
+            if not alias:
+                alias = clean_emote_display_name(getattr(stickers[0], "name", ""))
+
+        if not alias or not url:
+            await ctx.send(
+                "Usage: `!saveemote <:emote:>` (supports pasting many Nitro emotes at once!), "
+                "`!saveemote <name> <url>`, or attach/reply to an image or sticker with `!saveemote <name>`."
+            )
+            return
+
+        saved = await self.vault.save_emote(alias, url=url, source="manual", overwrite=True)
+        if saved:
+            await ctx.send(f"Saved `:{saved['name']}:` to the Emote Vault! Call it with `${saved['name']}` or `:{saved['name']}:`.")
+        else:
+            await ctx.send("Couldn't download or decode that image as an emote.")
+
+    @commands.command(name='deleteemote')
+    async def delete_emote(self, ctx, name: str):
+        """Remove a saved emote from the Emote Vault."""
+        perms = getattr(ctx.author, "guild_permissions", None)
+        can_manage = bool(getattr(perms, "manage_emojis_and_stickers", False) or getattr(perms, "administrator", False))
+        if not (user_matches(ctx.author, USER_WHIPTAIL_ID, 'whiptail') or can_manage):
+            await ctx.send("You do not have permission to use this command.")
+            return
+        removed = self.vault.remove(name)
+        if removed:
+            await ctx.send(f"Removed `:{removed}:` from the Emote Vault.")
+        else:
+            await ctx.send(f"No emote named `{name}` found in the Emote Vault.")
 
     @commands.command()
     async def emote(self, ctx, emote_name: str, size_raw: str = "2x"):
@@ -711,7 +1166,7 @@ class Emotes(commands.Cog):
             await ctx.send("Invalid size. Please choose a size between 1x and 4x.")
             return
 
-        session = aiohttp.ClientSession()
+        session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=HTTP_TIMEOUT_SECONDS))
         try:
             exact_match = True
             emotes = await self._search_7tv_page(session, emote_name, 1, exact_match=True)

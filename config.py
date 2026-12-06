@@ -54,6 +54,8 @@ EXPLODE_FILE = str(DATA_DIR / 'explode.json')
 SPINNY_FILE = str(DATA_DIR / 'spinny.json')
 UMA_PITY_FILE        = str(DATA_DIR / 'uma_pity.json')
 GRINDING_STATE_FILE  = str(DATA_DIR / 'grinding_state.json')
+EMOTE_VAULT_FILE     = str(DATA_DIR / 'emote_vault.json')
+EMOTE_VAULT_DIR      = DATA_DIR / 'emote_vault'
 MUSE_BRIDGE_FILE     = str(DATA_DIR / 'muse_bridge.json')
 
 GREMLIN_SYSTEM_STYLE = (
@@ -160,12 +162,37 @@ POOH_67_GIF_URL = 'https://raw.githubusercontent.com/xwhiptail/tinki-bot/main/me
 SCORE_PATTERN = re.compile(r'^(?:[6-9][0-9]|1[0-9]{2}|200)$')
 
 # URL patterns used by the URL filter and rewriter
-X_COM_PATTERN = re.compile(r'https?://x\.com')
-TWITTER_COM_PATTERN = re.compile(r'https?://(www\.)?twitter\.com/(\w+)/(\w+)')
-INSTAGRAM_COM_PATTERN = re.compile(r'https?://(www\.)?instagram\.com')
-TIKTOK_COM_PATTERN = re.compile(r'https?://(www\.)?tiktok\.com')
-REDDIT_COM_PATTERN = re.compile(r'https?://(www\.)?reddit\.com')
-TWITCH_CLIP_PATTERN = re.compile(r'(https?://(?:www\.)?(?:clips\.)?twitch\.tv/[\w-]+/clip/[\w-]+)')
+X_COM_PATTERN = re.compile(r'https?://(?:(?:www|mobile|m)\.)?x\.com(?=/[^\s<>|])', re.IGNORECASE)
+TWITTER_COM_PATTERN = re.compile(r'https?://(?:(?:www|mobile|m)\.)?twitter\.com(?=/[^\s<>|])', re.IGNORECASE)
+INSTAGRAM_COM_PATTERN = re.compile(
+    r'https?://(?:(?:(?:www|m)\.)?instagram\.com|instagr\.am)(?=/[^\s<>|])',
+    re.IGNORECASE,
+)
+TIKTOK_COM_PATTERN = re.compile(
+    r'https?://(?:(vm|vt)\.)?(?:(?:www|m)\.)?tiktok\.com(?=/[^\s<>|])',
+    re.IGNORECASE,
+)
+REDDIT_COM_PATTERN = re.compile(
+    r'https?://(?:(?:www|old|new|np|m)\.)?reddit\.com(?=/[^\s<>|])',
+    re.IGNORECASE,
+)
+REDDIT_SHORT_PATTERN = re.compile(
+    r'https?://redd\.it/([\w-]+)',
+    re.IGNORECASE,
+)
+THREADS_PATTERN = re.compile(
+    r'https?://(?:www\.)?threads\.(?:net|com)(?=/(?:@[\w.]+/post/|t/)[\w-]+)',
+    re.IGNORECASE,
+)
+PIXIV_PATTERN = re.compile(
+    r'https?://(?:www\.)?pixiv\.net(?=/(?:en/)?artworks/\d+)',
+    re.IGNORECASE,
+)
+TWITCH_CLIP_PATTERN = re.compile(
+    r'(https?://(?:(?:www|m)\.)?(?:clips\.)?twitch\.tv/[\w-]+/clip/[\w-]+'
+    r'|https?://clips\.twitch\.tv/(?!embed\b|create\b)[\w-]+)',
+    re.IGNORECASE,
+)
 
 SERVER_FEATURE_REMOVED_MESSAGE = (
     "Minecraft and SkyFactory server controls have been retired. "

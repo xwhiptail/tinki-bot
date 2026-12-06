@@ -11,7 +11,12 @@ def run_url_selftests():
         ("x.com", "post: https://x.com/foo/status/12345", "post: https://fixvx.com/foo/status/12345"),
         ("instagram", "pic: https://www.instagram.com/p/ABC123", "pic: https://vxinstagram.com/p/ABC123"),
         ("tiktok", "vid: https://www.tiktok.com/@user/video/987654321", "vid: https://tnktok.com/@user/video/987654321"),
+        ("tiktok mobile", "vid: https://vm.tiktok.com/ZMrAbc123/", "vid: https://vm.tnktok.com/ZMrAbc123/"),
         ("reddit", "thread: https://www.reddit.com/r/test/comments/abc123/slug", "thread: https://rxddit.com/r/test/comments/abc123/slug"),
+        ("reddit short", "short: https://redd.it/abc123", "short: https://rxddit.com/comments/abc123"),
+        ("threads", "post: https://www.threads.net/@user/post/C123abc", "post: https://vxthreads.net/@user/post/C123abc"),
+        ("pixiv", "art: https://www.pixiv.net/en/artworks/123456", "art: https://www.phixiv.net/en/artworks/123456"),
+        ("suppressed link", "<https://x.com/foo/status/123>", "<https://x.com/foo/status/123>"),
         ("no-change", "hello there", "hello there"),
     ]
     results = []

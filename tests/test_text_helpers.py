@@ -66,6 +66,31 @@ class TestRewriteSocialUrls:
         assert "//twitter.com" not in out
         assert "//www.instagram.com" not in out
 
+    def test_mobile_and_short_domains_rewritten(self):
+        assert rewrite_social_urls("https://mobile.x.com/user/status/1") == "https://fixvx.com/user/status/1"
+        assert rewrite_social_urls("https://mobile.twitter.com/user/status/1") == "https://vxtwitter.com/user/status/1"
+        assert rewrite_social_urls("https://m.instagram.com/reel/ABC/") == "https://vxinstagram.com/reel/ABC/"
+        assert rewrite_social_urls("https://instagr.am/p/ABC/") == "https://vxinstagram.com/p/ABC/"
+        assert rewrite_social_urls("https://vm.tiktok.com/ZMrAbc123/") == "https://vm.tnktok.com/ZMrAbc123/"
+        assert rewrite_social_urls("https://vt.tiktok.com/ZSYAbc123/") == "https://vt.tnktok.com/ZSYAbc123/"
+        assert rewrite_social_urls("https://old.reddit.com/r/ffxiv/comments/1/x/") == "https://rxddit.com/r/ffxiv/comments/1/x/"
+        assert rewrite_social_urls("https://www.reddit.com/r/ffxiv/s/AbCdEf") == "https://rxddit.com/r/ffxiv/s/AbCdEf"
+        assert rewrite_social_urls("https://redd.it/abc123") == "https://rxddit.com/comments/abc123"
+        assert rewrite_social_urls("https://www.threads.net/@user/post/C123") == "https://vxthreads.net/@user/post/C123"
+        assert rewrite_social_urls("https://threads.com/@user/post/C123") == "https://vxthreads.net/@user/post/C123"
+        assert rewrite_social_urls("https://www.pixiv.net/en/artworks/99999") == "https://www.phixiv.net/en/artworks/99999"
+
+    def test_domain_boundaries_and_homepages_untouched(self):
+        assert rewrite_social_urls("https://x.company/blog") == "https://x.company/blog"
+        assert rewrite_social_urls("https://x.com") == "https://x.com"
+        assert rewrite_social_urls("https://instagram.com/") == "https://instagram.com/"
+
+    def test_suppressed_links_and_code_blocks_untouched_while_spoilers_rewrite(self):
+        assert rewrite_social_urls("<https://x.com/user/status/1>") == "<https://x.com/user/status/1>"
+        assert rewrite_social_urls("`https://x.com/user/status/1`") == "`https://x.com/user/status/1`"
+        assert rewrite_social_urls("```\nhttps://x.com/user/status/1\n```") == "```\nhttps://x.com/user/status/1\n```"
+        assert rewrite_social_urls("spoiler ||https://x.com/user/status/1||!") == "spoiler ||https://fixvx.com/user/status/1||!"
+
 
 class TestMaybeCalculateReply:
     def test_bare_addition(self):
@@ -329,3 +354,57 @@ class TestURLFilter:
 
         message.channel.send.assert_awaited_once()
         message.delete.assert_awaited_once()
+
+    async def test_bare_clips_twitch_tv_preserves_surrounding_text_and_spoilers(self):
+        message = make_message("watch ||https://clips.twitch.tv/BigWipeSlug|| lol")
+        sent = MagicMock(id=10)
+        fetched = SimpleNamespace(id=10, embeds=[SimpleNamespace(type="video")], delete=AsyncMock())
+        message.channel.send = AsyncMock(return_value=sent)
+        message.channel.fetch_message = AsyncMock(return_value=fetched)
+
+        with patch("cogs.url_filter.asyncio.sleep", new=AsyncMock()):
+            await self.cog.on_message(message)
+
+        message.channel.send.assert_awaited_once()
+        reposted = message.channel.send.await_args.args[0]
+        assert reposted == "<@123> originally posted: watch ||https://clips.twitch.tv/BigWipeSlug#|| lol"
+        assert message.channel.send.await_args.kwargs["silent"] is True
+        message.delete.assert_awaited_once()
+
+    async def test_url_filter_preserves_reply_reference_and_keeps_message_with_attachments(self):
+        message = make_message("here https://x.com/user/status/42")
+        message.reference = SimpleNamespace(message_id=999)
+        message.attachments = [SimpleNamespace(url="https://cdn.discord/img.png")]
+
+        await self.cog.on_message(message)
+
+        message.channel.send.assert_awaited_once()
+        assert message.channel.send.await_args.kwargs["reference"] is message.reference
+        assert message.channel.send.await_args.kwargs["mention_author"] is False
+        message.delete.assert_not_awaited()
+
+    async def test_suppressed_link_is_ignored_by_url_filter(self):
+        message = make_message("<https://x.com/user/status/42> <https://clips.twitch.tv/Slug>")
+
+        await self.cog.on_message(message)
+
+        message.channel.send.assert_not_awaited()
+        message.delete.assert_not_awaited()
+
+    async def test_author_can_delete_reposted_url_with_x_reaction_while_others_cannot(self):
+        self.cog.bot.user = SimpleNamespace(id=999)
+        repost_msg = SimpleNamespace(
+            author=self.cog.bot.user,
+            content="<@123> originally posted: https://fixvx.com/user/status/1",
+            delete=AsyncMock(),
+        )
+        channel = SimpleNamespace(fetch_message=AsyncMock(return_value=repost_msg))
+        self.cog.bot.get_channel = MagicMock(return_value=channel)
+
+        stranger_payload = SimpleNamespace(user_id=456, emoji="❌", channel_id=1, message_id=50)
+        await self.cog.on_raw_reaction_add(stranger_payload)
+        repost_msg.delete.assert_not_awaited()
+
+        author_payload = SimpleNamespace(user_id=123, emoji="❌", channel_id=1, message_id=50)
+        await self.cog.on_raw_reaction_add(author_payload)
+        repost_msg.delete.assert_awaited_once()

@@ -372,6 +372,15 @@ def _build_command_smoke_cases(tmp_path, monkeypatch):
             elif command_name == "allemotes":
                 ctx.guild = SimpleNamespace(emojis=[])
                 await cog.all_emotes.callback(cog, ctx)
+            elif command_name == "vaultemotes":
+                await cog.vault_emotes.callback(cog, ctx)
+            elif command_name == "syncemotes":
+                await cog.sync_emotes.callback(cog, ctx)
+            elif command_name == "saveemote":
+                ctx.message = SimpleNamespace(reference=None, attachments=[], stickers=[])
+                await cog.save_emote.callback(cog, ctx, raw_args="")
+            elif command_name == "deleteemote":
+                await cog.delete_emote.callback(cog, ctx, "missing_emote")
             elif command_name == "emote":
                 session = MagicMock()
                 session.close = AsyncMock()
@@ -540,6 +549,10 @@ def _build_command_smoke_cases(tmp_path, monkeypatch):
         "stopspinny": lambda: smoke_emotes("stopspinny"),
         "silentspinny": lambda: smoke_emotes("silentspinny"),
         "allemotes": lambda: smoke_emotes("allemotes"),
+        "vaultemotes": lambda: smoke_emotes("vaultemotes"),
+        "syncemotes": lambda: smoke_emotes("syncemotes"),
+        "saveemote": lambda: smoke_emotes("saveemote"),
+        "deleteemote": lambda: smoke_emotes("deleteemote"),
         "emote": lambda: smoke_emotes("emote"),
         "remind": lambda: smoke_reminders("remind"),
         "remindme": lambda: smoke_reminders("remindme"),

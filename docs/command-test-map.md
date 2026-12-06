@@ -127,8 +127,12 @@ lives in `tests/test_ai_listeners.py`, and command registration/smoke coverage i
 | `!spinny` | `test_spinny_activate_stores_user_id` |
 | `!stopspinny` | `test_stopspinny_removes_user_by_mention`, `test_stopspinny_not_found_sends_error` |
 | `!silentspinny` | `test_silentspinny_denied_for_non_whiptail` |
-| `!allemotes` | `test_allemotes_reports_empty_server_list`, `test_allemotes_starts_menu_for_guild_emojis` |
-| `!emote` | `test_emote_command_opens_picker_for_single_result`, `test_emote_command_opens_picker_for_single_exact_match`, `test_emote_command_rejects_invalid_x_size`, plus the 7TV browser helper tests |
+| `!allemotes` | `test_allemotes_reports_empty_server_list`, `test_allemotes_starts_menu_for_guild_emojis`, `test_allemotes_includes_locked_and_vault_emotes` |
+| `!vaultemotes` | `test_vaultemotes_reports_empty_and_lists_entries` |
+| `!syncemotes` | `test_syncemotes_archives_active_and_boost_locked_guild_emojis` |
+| `!saveemote` | `test_saveemote_bulk_archives_nitro_custom_emojis`, `test_saveemote_saves_custom_alias_from_url` |
+| `!deleteemote` | `test_deleteemote_checks_permissions_and_removes_entry` |
+| `!emote` | `test_emote_command_opens_picker_for_single_result`, `test_emote_command_opens_picker_for_single_exact_match`, `test_emote_command_rejects_invalid_x_size`, `test_7tv_picker_save_button_stores_emote_in_vault`, plus the 7TV browser helper tests |
 
 ## Reminders
 

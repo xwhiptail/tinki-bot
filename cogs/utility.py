@@ -296,9 +296,13 @@ class Utility(commands.Cog):
         part2 = """
 **Bot Commands List - Part 2**
 
-`$[emotename] [number]` - Sends the emote as the bot the number of times (optional).
+`$[emotename] [number]` or `:[emotename]:` - Sends active, boost-locked, vaulted, or exact 7TV emotes.
 `$randomemote [number]` - Sends a random emote as the bot the number of times (optional).
-`!allemotes` - Lists all available emotes to send.
+`!allemotes` - Lists server and vaulted emotes available to send.
+`!saveemote [name] [emote|url]` - Saves Nitro emotes (supports bulk paste!), links, or attachments to the vault.
+`!vaultemotes` - Lists all retired/saved emotes in Tinki's Emote Vault.
+`!syncemotes` - Archives all server emotes (including boost-locked slots) into the vault.
+`!deleteemote [name]` - Removes a saved emote from the vault (admin/whiptail).
 `!roulette` - Sends a random gif.
 `!cat` - Sends a random cat.
 `!dog` - Sends a random dog.
