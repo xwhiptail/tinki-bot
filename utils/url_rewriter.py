@@ -29,7 +29,7 @@ def _rewrite_tiktok_host(match: re.Match) -> str:
 def _rewrite_segment(segment: str) -> str:
     segment = TWITTER_COM_PATTERN.sub('https://vxtwitter.com', segment)
     segment = X_COM_PATTERN.sub('https://fixvx.com', segment)
-    segment = INSTAGRAM_COM_PATTERN.sub('https://vxinstagram.com', segment)
+    segment = INSTAGRAM_COM_PATTERN.sub('https://eeinstagram.com', segment)
     segment = TIKTOK_COM_PATTERN.sub(_rewrite_tiktok_host, segment)
     segment = REDDIT_COM_PATTERN.sub('https://rxddit.com', segment)
     segment = REDDIT_SHORT_PATTERN.sub(r'https://rxddit.com/comments/\1', segment)

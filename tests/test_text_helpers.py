@@ -30,9 +30,9 @@ class TestRewriteSocialUrls:
         assert "fixvx.com" in out
         assert "//x.com" not in out
 
-    def test_instagram_rewritten_to_vxinstagram(self):
+    def test_instagram_rewritten_to_eeinstagram(self):
         out = rewrite_social_urls("https://www.instagram.com/p/abc123/")
-        assert "vxinstagram.com" in out
+        assert "eeinstagram.com" in out
         assert "//www.instagram.com" not in out
 
     def test_tiktok_rewritten_to_tnktok(self):
@@ -62,15 +62,15 @@ class TestRewriteSocialUrls:
         msg = "https://twitter.com/a/status/1 and https://instagram.com/p/2/"
         out = rewrite_social_urls(msg)
         assert "vxtwitter.com" in out
-        assert "vxinstagram.com" in out
+        assert "eeinstagram.com" in out
         assert "//twitter.com" not in out
         assert "//www.instagram.com" not in out
 
     def test_mobile_and_short_domains_rewritten(self):
         assert rewrite_social_urls("https://mobile.x.com/user/status/1") == "https://fixvx.com/user/status/1"
         assert rewrite_social_urls("https://mobile.twitter.com/user/status/1") == "https://vxtwitter.com/user/status/1"
-        assert rewrite_social_urls("https://m.instagram.com/reel/ABC/") == "https://vxinstagram.com/reel/ABC/"
-        assert rewrite_social_urls("https://instagr.am/p/ABC/") == "https://vxinstagram.com/p/ABC/"
+        assert rewrite_social_urls("https://m.instagram.com/reel/ABC/") == "https://eeinstagram.com/reel/ABC/"
+        assert rewrite_social_urls("https://instagr.am/p/ABC/") == "https://eeinstagram.com/p/ABC/"
         assert rewrite_social_urls("https://vm.tiktok.com/ZMrAbc123/") == "https://vm.tnktok.com/ZMrAbc123/"
         assert rewrite_social_urls("https://vt.tiktok.com/ZSYAbc123/") == "https://vt.tnktok.com/ZSYAbc123/"
         assert rewrite_social_urls("https://old.reddit.com/r/ffxiv/comments/1/x/") == "https://rxddit.com/r/ffxiv/comments/1/x/"
