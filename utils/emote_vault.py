@@ -201,10 +201,16 @@ async def download_emote_bytes(url: str, session: Optional[aiohttp.ClientSession
         async with session.get(url) as resp:
             if resp.status != 200:
                 return None
-            data = await resp.content.read(VAULT_MAX_DOWNLOAD_BYTES + 1)
-            if not data or len(data) > VAULT_MAX_DOWNLOAD_BYTES:
-                return None
-            return data
+            # Read until EOF (aiohttp StreamReader.read(n) returns after a single TLS record).
+            buf = bytearray()
+            while True:
+                chunk = await resp.content.read(65536)
+                if not chunk:
+                    break
+                buf.extend(chunk)
+                if len(buf) > VAULT_MAX_DOWNLOAD_BYTES:
+                    return None
+            return bytes(buf) if buf else None
     except Exception:
         log.debug("Emote download failed for %s", url, exc_info=True)
         return None

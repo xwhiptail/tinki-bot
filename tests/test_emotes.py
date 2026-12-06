@@ -611,3 +611,20 @@ class TestEmoteVaultAndPostNitroFallbacks:
         assert total == 2
         assert self.cog.vault.has_cached_file("good_two")
         assert self.cog.vault.get("corrupt_one")["url"] != ""
+
+    async def test_download_emote_bytes_reads_multi_chunk_stream_until_eof(self):
+        from utils.emote_vault import download_emote_bytes
+
+        chunks = [b"chunk-one-", b"chunk-two-", b"chunk-three", b""]
+        resp = MagicMock()
+        resp.status = 200
+        resp.content.read = AsyncMock(side_effect=chunks)
+        resp.__aenter__ = AsyncMock(return_value=resp)
+        resp.__aexit__ = AsyncMock(return_value=None)
+        session = MagicMock()
+        session.get = MagicMock(return_value=resp)
+
+        result = await download_emote_bytes("https://cdn.discordapp.com/emojis/1.gif", session=session)
+
+        assert result == b"chunk-one-chunk-two-chunk-three"
+        assert resp.content.read.await_count == 4

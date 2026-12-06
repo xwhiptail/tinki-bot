@@ -388,7 +388,7 @@ class Emotes(commands.Cog):
                         if self.vault.has_cached_file(name):
                             continue
                         animated = bool(getattr(emoji, "animated", False))
-                        url = str(getattr(emoji, "url", "") or discord_emoji_cdn_url(str(emoji_id), animated))
+                        url = discord_emoji_cdn_url(str(emoji_id), animated)
                         try:
                             saved = await self.vault.save_emote(
                                 name,
@@ -396,7 +396,7 @@ class Emotes(commands.Cog):
                                 emoji_id=str(emoji_id),
                                 animated=animated,
                                 source="guild",
-                                overwrite=False,
+                                overwrite=True,
                                 session=session,
                             )
                             if saved:
