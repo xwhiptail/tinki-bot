@@ -598,3 +598,16 @@ class TestEmoteVaultAndPostNitroFallbacks:
         interaction.response.send_message.assert_awaited_once()
         assert "Saved `:PepeJam:`" in interaction.response.send_message.await_args.args[0]
         assert self.cog.vault.has_cached_file("pepejam")
+
+    async def test_syncemotes_survives_corrupt_emoji_payload_and_keeps_syncing(self):
+        bad = SimpleNamespace(id=111111111111111111, name="corrupt_one", available=True, animated=False, url="")
+        good = SimpleNamespace(id=222222222222222222, name="good_two", available=True, animated=False, url="")
+        self.cog.bot.guilds = [SimpleNamespace(emojis=[bad, good])]
+
+        with patch("utils.emote_vault.download_emote_bytes", new=AsyncMock(side_effect=[b"not-an-image", self._sample_png_bytes()])):
+            added, _, total = await self.cog.sync_guild_emotes_to_vault()
+
+        assert added == 2
+        assert total == 2
+        assert self.cog.vault.has_cached_file("good_two")
+        assert self.cog.vault.get("corrupt_one")["url"] != ""

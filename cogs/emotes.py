@@ -389,17 +389,20 @@ class Emotes(commands.Cog):
                             continue
                         animated = bool(getattr(emoji, "animated", False))
                         url = str(getattr(emoji, "url", "") or discord_emoji_cdn_url(str(emoji_id), animated))
-                        saved = await self.vault.save_emote(
-                            name,
-                            url=url,
-                            emoji_id=str(emoji_id),
-                            animated=animated,
-                            source="guild",
-                            overwrite=False,
-                            session=session,
-                        )
-                        if saved:
-                            added += 1
+                        try:
+                            saved = await self.vault.save_emote(
+                                name,
+                                url=url,
+                                emoji_id=str(emoji_id),
+                                animated=animated,
+                                source="guild",
+                                overwrite=False,
+                                session=session,
+                            )
+                            if saved:
+                                added += 1
+                        except Exception:
+                            logging.warning("Skipping guild emoji '%s' during vault sync", name, exc_info=True)
             return added, locked_seen, len(self.vault)
 
     async def _harvest_custom_emojis_from_text(self, text: str) -> int:

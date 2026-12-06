@@ -12,9 +12,11 @@ from typing import Optional
 
 import aiohttp
 import discord
-from PIL import Image, ImageSequence
+from PIL import Image, ImageFile, ImageSequence
 
 from utils.atomic_json import write_json_atomic
+
+ImageFile.LOAD_TRUNCATED_IMAGES = True
 
 log = logging.getLogger("discord.utils.emote_vault")
 
@@ -311,17 +313,21 @@ class EmoteVault:
 
         filename = existing.get("file", "") if existing else ""
         if raw_bytes:
-            normalized_bytes, ext, is_anim = await asyncio.to_thread(normalize_emote_media_bytes, raw_bytes)
-            animated = is_anim
-            # Remove old file if extension changed (e.g., png -> gif)
-            if filename and filename != f"{key}.{ext}":
-                old_path = self.vault_dir / filename
-                try:
-                    old_path.unlink()
-                except OSError:
-                    pass
-            filename = f"{key}.{ext}"
-            await asyncio.to_thread(_write_bytes_atomic, self.vault_dir / filename, normalized_bytes)
+            try:
+                normalized_bytes, ext, is_anim = await asyncio.to_thread(normalize_emote_media_bytes, raw_bytes)
+                animated = is_anim
+                if filename and filename != f"{key}.{ext}":
+                    old_path = self.vault_dir / filename
+                    try:
+                        old_path.unlink()
+                    except OSError:
+                        pass
+                filename = f"{key}.{ext}"
+                await asyncio.to_thread(_write_bytes_atomic, self.vault_dir / filename, normalized_bytes)
+            except Exception:
+                log.warning("Could not decode media for emote '%s'; keeping URL fallback if present", display_name)
+                if not url and not filename:
+                    return None
         elif not url and not filename:
             return None
 
