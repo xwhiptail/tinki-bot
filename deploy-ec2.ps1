@@ -68,9 +68,9 @@ New-Item -ItemType Directory -Path $workDir | Out-Null
 try {
     $archivePath = Join-Path $workDir "release.tar.gz"
     $releaseScriptPath = Join-Path $workDir "remote-release.sh"
-    & git -C $projectRoot archive --format=tar.gz -o $archivePath $localCommit -- @releasePaths
+    & git -c core.autocrlf=false -C $projectRoot archive --format=tar.gz -o $archivePath $localCommit -- @releasePaths
     if ($LASTEXITCODE -ne 0) { throw "git archive failed." }
-    $releaseScript = (& git -C $projectRoot show "${localCommit}:scripts/remote-release.sh") -join "`n"
+    $releaseScript = (& git -c core.autocrlf=false -C $projectRoot show "${localCommit}:scripts/remote-release.sh") -join "`n"
     if ($LASTEXITCODE -ne 0) { throw "Unable to read scripts/remote-release.sh at $localCommit." }
     [System.IO.File]::WriteAllText($releaseScriptPath, $releaseScript + "`n", (New-Object System.Text.UTF8Encoding $false))
 

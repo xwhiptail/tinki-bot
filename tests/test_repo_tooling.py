@@ -198,6 +198,13 @@ class TestDeployScripts:
         # Live code is only replaced by the release script, never copied over in place.
         assert "systemctl restart" not in script
 
+    def test_windows_deploy_preserves_lf_line_endings_in_release_archive(self):
+        ps1 = self._read("deploy-ec2.ps1")
+        gitattributes = self._read(".gitattributes")
+
+        assert "core.autocrlf=false" in ps1
+        assert "*.sh text eol=lf" in gitattributes
+
     def test_release_script_normalizes_permissions_for_service_user(self):
         script = self._read("scripts/remote-release.sh")
 
