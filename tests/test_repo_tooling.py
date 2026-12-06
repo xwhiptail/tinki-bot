@@ -131,6 +131,7 @@ remote_copy "{source_dir}" "/remote/repo/" true
         assert "--no-same-permissions" in ssh_log
         assert "-C /remote/repo/cogs" in ssh_log
 
+    @posix_only
     def test_remote_copy_file_replaces_destination_before_using_scp(self, tmp_path):
         project_root = tmp_path / "project"
         scripts_dir = project_root / "scripts"

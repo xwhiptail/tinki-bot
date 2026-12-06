@@ -72,6 +72,28 @@ class TestEntrypointEvents:
         await created[0]
         admin_cog.run_startup_tests.assert_awaited_once()
 
+    async def test_on_ready_schedules_startup_tests_only_once_across_reconnects(self):
+        module = load_tinki_bot_module()
+        admin_cog = MagicMock()
+        admin_cog.run_startup_tests = AsyncMock()
+        module.bot.change_presence = AsyncMock()
+        module.bot._BotBase__cogs = {"Admin": admin_cog}
+
+        created = []
+
+        def fake_create_task(coro):
+            created.append(coro)
+            return MagicMock()
+
+        with patch.object(module.asyncio, "create_task", side_effect=fake_create_task):
+            await module.on_ready()
+            await module.on_ready()
+
+        assert module.bot.change_presence.await_count == 2
+        assert len(created) == 1
+        await created[0]
+        admin_cog.run_startup_tests.assert_awaited_once()
+
     async def test_on_message_ignores_self_and_dollar_commands(self):
         module = load_tinki_bot_module()
         module.bot.process_commands = AsyncMock()
@@ -111,6 +133,16 @@ class TestEntrypointEvents:
         ctx.send.assert_awaited_once_with(
             "`!comands` doesn't exist, genius. Did you mean `!commands`?"
         )
+
+    async def test_on_command_error_handles_empty_command_list(self):
+        module = load_tinki_bot_module()
+        ctx = make_ctx()
+        ctx.invoked_with = "unknown"
+        module.bot.all_commands = {}
+
+        await module.on_command_error(ctx, module.commands.CommandNotFound("missing"))
+
+        ctx.send.assert_not_awaited()
 
     async def test_on_command_error_reraises_non_command_not_found(self):
         module = load_tinki_bot_module()

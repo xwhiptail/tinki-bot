@@ -139,6 +139,29 @@ class TestReminderHelpers:
 
         assert rows == [('1', 0), ('2', 1)]
 
+    async def test_check_reminders_uses_cached_user_before_fetching(self):
+        from datetime import datetime, timezone, timedelta
+
+        due = (datetime.now(timezone.utc) - timedelta(minutes=1)).strftime('%Y-%m-%d %H:%M:%S')
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO reminders (user_id, channel_id, reminder_time, message, sent) VALUES (?,?,?,?,0)",
+                ('42', '10', due, 'cached reminder'),
+            )
+            conn.commit()
+        conn.close()
+
+        self.cog.bot.get_user = MagicMock(return_value=SimpleNamespace(mention="<@42>"))
+        self.cog.bot.fetch_user = AsyncMock()
+        channel = SimpleNamespace(send=AsyncMock())
+        self.cog.bot.get_channel = MagicMock(return_value=channel)
+
+        await self.cog.check_reminders.coro(self.cog)
+
+        self.cog.bot.get_user.assert_called_once_with(42)
+        self.cog.bot.fetch_user.assert_not_awaited()
+        channel.send.assert_awaited_once_with("<@42>, cached reminder")
+
 
 class TestReminderCommands(TestReminderHelpers):
     async def test_remind_shows_usage(self):
@@ -203,6 +226,21 @@ class TestReminderCommands(TestReminderHelpers):
         stored = c.fetchone()[0]
         conn.close()
         assert stored == "Reminder! [Link](https://discord.com/channels/555/777/999)"
+
+    async def test_remindme_in_dm_uses_at_me_link(self):
+        ctx = make_ctx()
+        ctx.author = SimpleNamespace(id=123, mention="<@123>")
+        ctx.guild = None
+        ctx.channel = SimpleNamespace(id=777)
+        ctx.message = SimpleNamespace(id=888, reference=None)
+
+        await self.cog.remindme.callback(self.cog, ctx, args="in 5 minutes")
+
+        ctx.send.assert_awaited_once()
+        conn = self._connect()
+        stored = conn.execute("SELECT message FROM reminders WHERE user_id='123'").fetchone()[0]
+        conn.close()
+        assert stored == "Reminder! [Link](https://discord.com/channels/@me/777/888)"
 
     async def test_remindme_invalid_time_unit_reports_error(self):
         ctx = make_ctx()

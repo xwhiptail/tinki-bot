@@ -117,8 +117,8 @@ lives in `tests/test_ai_listeners.py`, and command registration/smoke coverage i
 | `!all` | `test_all_scores_splits_long_output` |
 | `!delete` | `test_delete_score_reports_multiple_matches` |
 | `!add` | `test_add_score_reports_invalid_timestamp` |
-| `!bowlinggraph` | `test_graph_scores_sends_generated_file` |
-| `!bowlingdistgraph` | `test_distribution_graph_sends_generated_file` |
+| `!bowlinggraph` | `test_graph_scores_sends_generated_file`, `test_graphs_report_empty_scores` |
+| `!bowlingdistgraph` | `test_distribution_graph_sends_generated_file`, `test_graphs_report_empty_scores` |
 
 ## Emotes
 
@@ -138,7 +138,7 @@ keeps two reminders for the same user/time independent across delivery failure, 
 | Command | Direct tests |
 | --- | --- |
 | `!remind` | `test_remind_shows_usage` |
-| `!remindme` | `test_remindme_without_entries_reports_none`, `test_remindme_lists_upcoming_and_past`, `test_remindme_relative_time_creates_reminder_with_reply_link`, `test_remindme_invalid_time_unit_reports_error` |
+| `!remindme` | `test_remindme_without_entries_reports_none`, `test_remindme_lists_upcoming_and_past`, `test_remindme_relative_time_creates_reminder_with_reply_link`, `test_remindme_in_dm_uses_at_me_link`, `test_remindme_invalid_time_unit_reports_error` |
 | `!deletereminder` | `test_deletereminder_deletes_owned_reminder`, `test_deletereminder_reports_missing_reminder` |
 | `!currenttime` | `test_currenttime_returns_timestamp_string` |
 
@@ -148,7 +148,7 @@ keeps two reminders for the same user/time independent across delivery failure, 
 | --- | --- |
 | `!sussy` | `test_count_commands_report_totals` |
 | `!sussygraph` | `test_sussy_graph_sends_generated_file` |
-| `!explode` | `test_count_commands_report_totals` |
+| `!explode` | `test_count_commands_report_totals`, `test_dm_message_and_explode_command_handle_missing_guild` |
 | `!explodegraph` | `test_explode_graph_accepts_mixed_naive_and_aware_timestamps` |
 | `!grindcount` | `test_count_commands_report_totals` |
 | `!grindgraph` | `test_grind_graph_sends_generated_file` |
@@ -158,9 +158,9 @@ keeps two reminders for the same user/time independent across delivery failure, 
 | Command | Direct tests |
 | --- | --- |
 | `!gacha` | `test_gacha_deletes_non_ssr_results_after_timeout`, `test_gacha_sends_ssr_media_for_ssr_hits`, `test_gacha_adds_repull_reaction`, `test_gacha_reaction_repulls_same_count` |
-| `!pity` | No dedicated command-path test yet |
+| `!pity` | `test_pity_command_displays_bar_and_remaining_pulls` |
 | `!uma` | `test_uma_assign_uses_target_member_and_rarity_prefix` |
-| `!race` | `test_race_requires_at_least_two_members`, `test_race_sends_narration_and_gif` |
+| `!race` | `test_race_requires_at_least_two_members`, `test_race_sends_narration_and_gif`, `test_race_recovers_when_openai_raises` |
 | `!umagif` | `test_umagif_sends_fallback_when_giphy_empty`, `test_umagif_sends_gif_when_available` |
 
 ## Utility
@@ -171,7 +171,7 @@ keeps two reminders for the same user/time independent across delivery failure, 
 | `!gif` | `test_gif_command_sends_url_from_giphy` |
 | `!random` | `test_random_command_reports_no_pins` |
 | `!roulette` | `test_roulette_command_sends_url_from_giphy` |
-| `!cat` | No dedicated command-path test yet |
+| `!cat` | `test_cat_command_sends_embed_image` |
 | `!dog` | `test_dog_command_reports_unexpected_api_payload` |
 | `!dogbark` | `test_dogbark_command_sends_figlet_bark` |
 | `!ss` | `test_ss_command_sends_static_image_url` |

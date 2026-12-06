@@ -22,10 +22,20 @@ class URLFilter(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
 
+    @staticmethod
+    async def _safe_delete(msg) -> bool:
+        try:
+            await msg.delete()
+            return True
+        except (discord.Forbidden, discord.NotFound, discord.HTTPException):
+            return False
+
     @commands.Cog.listener()
     async def on_message(self, message):
         if message.author.bot:
             return
+
+        original_deleted = False
 
         # Social URL rewrites
         if any(p.search(message.content) for p in _SOCIAL_PATTERNS):
@@ -35,24 +45,30 @@ class URLFilter(commands.Cog):
                     f"{message.author.mention} originally posted: {rewritten}",
                     silent=True,
                 )
-                await message.delete()
-                await asyncio.sleep(3)
+                original_deleted = await self._safe_delete(message)
 
         # Twitch clip embed fix
-        if TWITCH_CLIP_PATTERN.search(message.content):
+        clip_match = TWITCH_CLIP_PATTERN.search(message.content)
+        if clip_match:
             if any(embed.type == 'video' for embed in message.embeds):
                 return
-            base_url = TWITCH_CLIP_PATTERN.search(message.content).group(1)
+            base_url = clip_match.group(1)
+            embedded = False
             for suffix in ['#', '?a', '?b', '?c', '?d', '?e']:
                 sent = await message.channel.send(
                     f"{message.author.mention} originally posted: {base_url}{suffix}"
                 )
                 await asyncio.sleep(3)
-                sent = await message.channel.fetch_message(sent.id)
-                if any(embed.type == 'video' for embed in sent.embeds):
+                try:
+                    sent = await message.channel.fetch_message(sent.id)
+                except (discord.NotFound, discord.Forbidden, discord.HTTPException):
                     break
-                await sent.delete()
-            await message.delete()
+                if any(embed.type == 'video' for embed in sent.embeds):
+                    embedded = True
+                    break
+                await self._safe_delete(sent)
+            if embedded and not original_deleted:
+                await self._safe_delete(message)
 
 
 async def setup(bot):

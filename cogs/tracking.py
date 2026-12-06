@@ -25,9 +25,9 @@ class Tracking(commands.Cog):
 
     def _load_sus(self):
         try:
-            with open(SUS_FILE, 'r') as f:
+            with open(SUS_FILE, 'r', encoding='utf-8') as f:
                 self.sus_and_sticker_usage = json.load(f)
-        except FileNotFoundError:
+        except (FileNotFoundError, json.JSONDecodeError):
             self.sus_and_sticker_usage = []
 
     def _save_sus(self):
@@ -35,9 +35,9 @@ class Tracking(commands.Cog):
 
     def _load_explode(self):
         try:
-            with open(EXPLODE_FILE, 'r') as f:
+            with open(EXPLODE_FILE, 'r', encoding='utf-8') as f:
                 self.explode = json.load(f)
-        except FileNotFoundError:
+        except (FileNotFoundError, json.JSONDecodeError):
             self.explode = []
 
     def _save_explode(self):
@@ -45,9 +45,9 @@ class Tracking(commands.Cog):
 
     def _load_spinny(self):
         try:
-            with open(SPINNY_FILE, 'r') as f:
+            with open(SPINNY_FILE, 'r', encoding='utf-8') as f:
                 self.spinny = json.load(f)
-        except FileNotFoundError:
+        except (FileNotFoundError, json.JSONDecodeError):
             self.spinny = []
 
     def _save_spinny(self):
@@ -80,8 +80,9 @@ class Tracking(commands.Cog):
             sus_count = len(re.findall(r'\bsus\b', message.content, re.IGNORECASE))
             sussy_count = len(re.findall(r'\bsussy\b', message.content, re.IGNORECASE))
             sticker_count = sum(s.name.lower() in ["sussydoge", "sus"] for s in message.stickers)
+            guild_emojis = message.guild.emojis if message.guild else ()
             emoji_count = sum(
-                "sus" in e.name.lower() for e in message.guild.emojis if str(e) in message.content
+                "sus" in e.name.lower() for e in guild_emojis if str(e) in message.content
             )
             total = sus_count + sussy_count + sticker_count + emoji_count
             for _ in range(total):
@@ -90,6 +91,8 @@ class Tracking(commands.Cog):
                 self._save_sus()
 
     def _build_cumulative_graph(self, data, title, xlabel, start_date, filename):
+        if not data:
+            raise ValueError("No data recorded yet.")
         data_sorted = sorted(data, key=lambda x: x['timestamp'])
         timestamps = [self._normalize_timestamp(datetime.fromisoformat(e['timestamp'])) for e in data_sorted]
         start_date = self._normalize_timestamp(start_date)
@@ -139,7 +142,7 @@ class Tracking(commands.Cog):
     @commands.command(name='explode')
     async def explode_count(self, ctx):
         emote_name = 'explode'
-        emote = discord.utils.get(ctx.guild.emojis, name=emote_name)
+        emote = discord.utils.get(ctx.guild.emojis, name=emote_name) if ctx.guild else None
         if not emote:
             all_emotes = [e for g in self.bot.guilds for e in g.emojis if e.available]
             emote = discord.utils.find(lambda e: e.name == emote_name, all_emotes)

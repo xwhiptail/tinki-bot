@@ -28,8 +28,10 @@ from config import (
     UMA_SSR,
     UMA_SSR_RATE,
 )
-from utils.openai_helpers import get_openai_client
+from utils.openai_helpers import create_chat_completion, get_openai_client
 from utils.atomic_json import write_json_atomic
+
+HTTP_TIMEOUT_SECONDS = 10
 
 META_IMAGE_PATTERNS = (
     re.compile(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']', re.IGNORECASE),
@@ -57,7 +59,7 @@ class Uma(commands.Cog):
 
     def load_pity(self) -> dict:
         try:
-            with open(self.pity_file) as f:
+            with open(self.pity_file, encoding='utf-8') as f:
                 return json.load(f)
         except (FileNotFoundError, json.JSONDecodeError):
             return {}
@@ -141,7 +143,8 @@ class Uma(commands.Cog):
         if not GIPHY_API_KEY:
             return None
         try:
-            async with aiohttp.ClientSession() as session:
+            timeout = aiohttp.ClientTimeout(total=HTTP_TIMEOUT_SECONDS)
+            async with aiohttp.ClientSession(timeout=timeout) as session:
                 for query in self._gif_queries(horse_name):
                     async with session.get(
                         'https://api.giphy.com/v1/gifs/search',
@@ -200,7 +203,8 @@ class Uma(commands.Cog):
             return None
 
         try:
-            async with aiohttp.ClientSession() as session:
+            timeout = aiohttp.ClientTimeout(total=HTTP_TIMEOUT_SECONDS)
+            async with aiohttp.ClientSession(timeout=timeout) as session:
                 async with session.get(profile_url) as resp:
                     if resp.status != 200:
                         return None
@@ -372,14 +376,19 @@ class Uma(commands.Cog):
             f"Narrate a short, chaotic Uma Musume horse race between: {', '.join(names)}. "
             'Pick a winner. Keep it under 4 sentences. Be dramatic and funny.'
         )
-        completion = client.chat.completions.create(
-            model=OPENAI_MODEL,
-            messages=[
-                {'role': 'system', 'content': GREMLIN_SYSTEM_STYLE},
-                {'role': 'user', 'content': prompt},
-            ],
-        )
-        result = completion.choices[0].message.content if completion.choices else 'The race exploded. No winner.'
+        try:
+            completion = await create_chat_completion(
+                client,
+                model=OPENAI_MODEL,
+                messages=[
+                    {'role': 'system', 'content': GREMLIN_SYSTEM_STYLE},
+                    {'role': 'user', 'content': prompt},
+                ],
+            )
+            result = completion.choices[0].message.content if completion.choices else 'The race exploded. No winner.'
+        except Exception:
+            logging.warning("Uma race narration failed", exc_info=True)
+            result = 'The race commentary box caught fire. No winner.'
         gif = await self._gif()
         await ctx.send(f'RACE START\n{result}')
         if gif:

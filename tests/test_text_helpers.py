@@ -306,3 +306,26 @@ class TestURLFilter:
 
         message.channel.send.assert_not_awaited()
         message.delete.assert_not_awaited()
+
+    async def test_twitch_clip_preserves_original_message_when_no_embed_succeeds(self):
+        message = make_message("https://clips.twitch.tv/somechannel/clip/NoEmbed")
+        sent_attempts = [MagicMock(id=i) for i in range(6)]
+        fetched_attempts = [SimpleNamespace(id=i, embeds=[], delete=AsyncMock()) for i in range(6)]
+        message.channel.send = AsyncMock(side_effect=sent_attempts)
+        message.channel.fetch_message = AsyncMock(side_effect=fetched_attempts)
+
+        with patch("cogs.url_filter.asyncio.sleep", new=AsyncMock()):
+            await self.cog.on_message(message)
+
+        assert all(item.delete.await_count == 1 for item in fetched_attempts)
+        message.delete.assert_not_awaited()
+
+    async def test_social_url_rewrite_tolerates_forbidden_delete(self):
+        import discord
+        message = make_message("look https://twitter.com/foo/status/123")
+        message.delete = AsyncMock(side_effect=discord.Forbidden(MagicMock(), "no perms"))
+
+        await self.cog.on_message(message)
+
+        message.channel.send.assert_awaited_once()
+        message.delete.assert_awaited_once()

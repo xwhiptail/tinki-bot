@@ -31,10 +31,12 @@ def render_scores_graph(scores, path):
     fig = Figure()
     ax = fig.subplots()
     ax.scatter(dates, vals, color='blue', label='Scores')
-    x = np.array([d.timestamp() for d in dates])
-    y = np.array(vals)
-    slope, intercept, r_value, *_ = linregress(x, y)
-    ax.plot(dates, intercept + slope * x, color='red', label=f'Trendline (R={r_value:.2f})')
+    if len(scores) >= 2:
+        x = np.array([d.timestamp() for d in dates])
+        y = np.array(vals)
+        if np.ptp(x) > 0:
+            slope, intercept, r_value, *_ = linregress(x, y)
+            ax.plot(dates, intercept + slope * x, color='red', label=f'Trendline (R={r_value:.2f})')
     ax.set_title("Jun's Bowling Scores Over Time")
     ax.set_xlabel('Date (MM-DD-YY)')
     ax.set_ylabel('Score')
@@ -137,7 +139,7 @@ class Bowling(commands.Cog):
             return (
                 str(reaction.emoji) == '❌'
                 and reaction.message.id == confirm_msg.id
-                and user.name == '_cate'
+                and user_matches(user, USER_CATE_ID, '_cate')
                 and not user.bot
             )
 
@@ -245,6 +247,9 @@ class Bowling(commands.Cog):
 
     @commands.command(name='bowlinggraph')
     async def graph_scores(self, ctx):
+        if not self.scores:
+            await ctx.send("No scores found for Jun.")
+            return
         try:
             path = str(DATA_DIR / "scores_graph.png")
             await asyncio.to_thread(render_scores_graph, list(self.scores), path)
@@ -254,9 +259,15 @@ class Bowling(commands.Cog):
 
     @commands.command(name='bowlingdistgraph')
     async def distribution_graph(self, ctx):
-        path = str(DATA_DIR / "distribution_graph.png")
-        await asyncio.to_thread(render_distribution_graph, [s[0] for s in self.scores], path)
-        await ctx.send(file=discord.File(path))
+        if not self.scores:
+            await ctx.send("No scores found for Jun.")
+            return
+        try:
+            path = str(DATA_DIR / "distribution_graph.png")
+            await asyncio.to_thread(render_distribution_graph, [s[0] for s in self.scores], path)
+            await ctx.send(file=discord.File(path))
+        except Exception as e:
+            await ctx.send(f"Error generating graph: {e}")
 
 
 async def setup(bot):

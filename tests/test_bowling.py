@@ -107,6 +107,7 @@ class TestBowlingUndoWindow:
 
         confirm_msg = make_confirm_msg("Score of 150 recorded for Jun.")
         user = MagicMock()
+        user.id = config.USER_CATE_ID
         user.name = '_cate'
         user.bot = False
         reaction = MagicMock()
@@ -157,12 +158,36 @@ class TestBowlingUndoWindow:
         await self.cog._undo_window(confirm_msg, entry)
 
         check = captured_check["fn"]
-        good_user = MagicMock(); good_user.name = '_cate'; good_user.bot = False
-        bad_user  = MagicMock(); bad_user.name  = 'whiptail'; bad_user.bot = False
+        good_user = MagicMock(); good_user.id = config.USER_CATE_ID; good_user.name = '_cate'; good_user.bot = False
+        bad_user  = MagicMock(); bad_user.id = 999999; bad_user.name  = 'whiptail'; bad_user.bot = False
         reaction  = MagicMock(); reaction.emoji = '❌'; reaction.message.id = 99
 
         assert check(reaction, good_user) is True
         assert check(reaction, bad_user)  is False
+
+    async def test_undo_check_matches_by_cate_id_when_username_changes(self):
+        from datetime import datetime, timezone
+        ts = datetime(2024, 1, 3, tzinfo=timezone.utc)
+        entry = (100, ts)
+        self.cog.scores.append(entry)
+
+        confirm_msg = make_confirm_msg()
+        confirm_msg.id = 99
+        captured_check = {}
+
+        async def fake_wait_for(event, timeout, check):
+            captured_check["fn"] = check
+            raise TimeoutError
+
+        self.cog.bot.wait_for = AsyncMock(side_effect=fake_wait_for)
+        with patch("cogs.bowling.USER_CATE_ID", 777):
+            await self.cog._undo_window(confirm_msg, entry)
+            check = captured_check["fn"]
+            renamed_cate = SimpleNamespace(id=777, name="new_handle", bot=False)
+            impostor = SimpleNamespace(id=888, name="_cate", bot=False)
+            reaction = SimpleNamespace(emoji="❌", message=SimpleNamespace(id=99))
+            assert check(reaction, renamed_cate) is True
+            assert check(reaction, impostor) is False
 
 
 class TestBowlingMessageAndCommands:
@@ -247,3 +272,15 @@ class TestBowlingMessageAndCommands:
             await self.cog.distribution_graph.callback(self.cog, ctx)
 
         ctx.send.assert_awaited_once_with(file="dist-file")
+
+    async def test_graphs_report_empty_scores(self):
+        self.cog.scores[:] = []
+        ctx = make_ctx()
+
+        await self.cog.graph_scores.callback(self.cog, ctx)
+        await self.cog.distribution_graph.callback(self.cog, ctx)
+
+        assert [c.args[0] for c in ctx.send.await_args_list] == [
+            "No scores found for Jun.",
+            "No scores found for Jun.",
+        ]

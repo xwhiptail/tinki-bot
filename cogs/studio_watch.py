@@ -34,6 +34,7 @@ from discord.ext import commands, tasks
 
 import config
 from config import CHANNEL_MUSE, USER_WHIPTAIL_ID, user_matches
+from utils.atomic_json import write_json_atomic
 
 log = logging.getLogger("discord.cogs.studio_watch")
 
@@ -228,10 +229,7 @@ class StudioWatch(commands.Cog):
             return {"mcp_down": False, "ollama_down": False, "last_ok": None}
 
     def _save_state(self):
-        tmp_path = f"{self.state_file}.tmp"
-        with open(tmp_path, "w", encoding="utf-8") as f:
-            json.dump(self.state, f)
-        os.replace(tmp_path, self.state_file)
+        write_json_atomic(self.state_file, self.state)
 
     # ── checks ───────────────────────────────────────────────────────────────
 

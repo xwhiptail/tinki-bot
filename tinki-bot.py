@@ -55,7 +55,8 @@ async def on_ready():
     await bot.change_presence(activity=discord.Game(name="!commands"))
     admin_cog = bot.cogs.get('Admin')
     logging.info("on_ready: admin_cog = %s", admin_cog)
-    if admin_cog:
+    if admin_cog and not getattr(bot, "_startup_tests_scheduled", False):
+        bot._startup_tests_scheduled = True
         asyncio.create_task(admin_cog.run_startup_tests())
 
 
@@ -73,9 +74,11 @@ async def on_command_error(ctx, error):
     if isinstance(error, commands.CommandNotFound):
         attempted = ctx.invoked_with
         names = [cmd.name for cmd in bot.commands]
-        match, score = process.extractOne(attempted, names)
-        if score >= 60:
-            await ctx.send(f"`!{attempted}` doesn't exist, genius. Did you mean `!{match}`?")
+        extracted = process.extractOne(attempted, names) if names else None
+        if extracted:
+            match, score = extracted
+            if score >= 60:
+                await ctx.send(f"`!{attempted}` doesn't exist, genius. Did you mean `!{match}`?")
         return
     raise error
 

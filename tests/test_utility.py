@@ -123,6 +123,16 @@ class TestUtilityCommands:
         ctx.send.assert_awaited_once()
         assert "Dog API responded unexpectedly" in ctx.send.await_args.args[0]
 
+    async def test_cat_command_sends_embed_image(self):
+        ctx = make_ctx()
+
+        with patch.object(self.cog, "_fetch_url", new=AsyncMock(return_value=[{"url": "https://cat.example/meow.jpg"}])):
+            await self.cog.cat.callback(self.cog, ctx)
+
+        ctx.send.assert_awaited_once()
+        embed = ctx.send.await_args.kwargs["embed"]
+        assert embed.image.url == "https://cat.example/meow.jpg"
+
     async def test_purge_denies_non_whiptail(self):
         ctx = make_ctx()
         ctx.author = SimpleNamespace(id=0, name="other", mention="<@0>")
@@ -168,6 +178,18 @@ class TestUtilityCommands:
         pinned_channel.send.assert_awaited_once()
         source_message.add_reaction.assert_awaited_once_with('✅')
         source_message.remove_reaction.assert_awaited_once_with("📌", payload.member)
+
+    async def test_pin_reaction_ignores_dm_messages(self):
+        payload = SimpleNamespace(user_id=123, emoji="📌", channel_id=5, message_id=9, member=None)
+        dm_channel = MagicMock()
+        dm_message = SimpleNamespace(guild=None, add_reaction=AsyncMock())
+        dm_channel.fetch_message = AsyncMock(return_value=dm_message)
+        self.cog.bot.user = SimpleNamespace(id=999)
+        self.cog.bot.get_channel = MagicMock(return_value=dm_channel)
+
+        await self.cog.on_raw_reaction_add(payload)
+
+        dm_message.add_reaction.assert_not_awaited()
 
     async def test_roulette_command_sends_url_from_giphy(self):
         ctx = make_ctx()

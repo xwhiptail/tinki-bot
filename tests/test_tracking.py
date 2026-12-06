@@ -95,3 +95,23 @@ class TestTrackingListenersAndCounts:
         assert "2 times" in ctx.send.await_args_list[0].args[0]
         assert "1 times" in ctx.send.await_args_list[1].args[0]
         assert "3 times" in ctx.send.await_args_list[2].args[0]
+
+    async def test_dm_message_and_explode_command_handle_missing_guild(self):
+        cog = make_tracking_cog()
+        message = make_message("sus")
+        message.author = SimpleNamespace(bot=False, id=config.USER_LHEA_ID, name="lhea.")
+        message.guild = None
+        message.stickers = []
+        message.created_at = SimpleNamespace(isoformat=lambda: "2026-04-17T12:00:00+00:00")
+        message.id = 14
+
+        with patch.object(cog, "_save_sus"):
+            await cog.on_message(message)
+
+        assert len(cog.sus_and_sticker_usage) == 1
+
+        ctx = make_ctx()
+        ctx.guild = None
+        cog.bot.guilds = []
+        await cog.explode_count.callback(cog, ctx)
+        ctx.send.assert_awaited_once()

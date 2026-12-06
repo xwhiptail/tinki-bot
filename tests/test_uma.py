@@ -369,6 +369,33 @@ class TestUmaMediaAndTriggers:
         assert ctx.send.await_args_list[0].args[0] == "RACE START\nAlice wins in a cloud of dust."
         assert ctx.send.await_args_list[1].args[0] == "https://gif.example/uma"
 
+    async def test_race_recovers_when_openai_raises(self):
+        ctx = make_ctx()
+        alice = SimpleNamespace(display_name="Alice")
+        bob = SimpleNamespace(display_name="Bob")
+        fake_client = MagicMock()
+        fake_client.chat.completions.create = MagicMock(side_effect=RuntimeError("rate limited"))
+
+        with patch("cogs.uma.get_openai_client", return_value=fake_client), \
+             patch.object(self.cog, "_gif", new=AsyncMock(return_value=None)):
+            await self.cog.uma_race.callback(self.cog, ctx, alice, bob)
+
+        ctx.send.assert_awaited_once_with(
+            "RACE START\nThe race commentary box caught fire. No winner."
+        )
+
+    async def test_pity_command_displays_bar_and_remaining_pulls(self):
+        ctx = make_ctx()
+        member = SimpleNamespace(id=42, display_name="Teio")
+
+        with patch.object(self.cog, "load_pity", return_value={"42": 50}):
+            await self.cog.uma_pity.callback(self.cog, ctx, member)
+
+        ctx.send.assert_awaited_once_with(
+            "**Teio's pity:** 50/200 (150 pulls until guaranteed SSR)\n"
+            "`#####...............`"
+        )
+
     async def test_umagif_sends_fallback_when_giphy_empty(self):
         ctx = make_ctx()
 

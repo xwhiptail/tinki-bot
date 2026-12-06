@@ -1,3 +1,4 @@
+import asyncio
 import random
 import subprocess
 from pathlib import Path
@@ -10,6 +11,8 @@ from discord.ext import commands
 
 from config import (CHANNEL_PINS, GIPHY_API_KEY, GITHUB_REPO_URL,
                     SERVER_FEATURE_REMOVED_MESSAGE, USER_WHIPTAIL_ID, user_matches)
+
+HTTP_TIMEOUT_SECONDS = 10
 
 BARK_VARIATIONS = [
     "Bark", "Arf", "Woof", "Bork", "Boof", "Yap", "Yip",
@@ -66,7 +69,8 @@ class Utility(commands.Cog):
             return []
 
         url = f"https://api.github.com/repos/{slug}/commits?per_page={limit}"
-        async with aiohttp.ClientSession() as session:
+        timeout = aiohttp.ClientTimeout(total=HTTP_TIMEOUT_SECONDS)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.get(url) as response:
                 if response.status != 200:
                     return []
@@ -81,12 +85,12 @@ class Utility(commands.Cog):
         return entries
 
     async def _get_changelog_entries(self, limit):
-        entries = self._local_changelog_entries(limit)
+        entries = await asyncio.to_thread(self._local_changelog_entries, limit)
         if entries:
             return entries
         try:
             return await self._github_changelog_entries(limit)
-        except aiohttp.ClientError:
+        except (aiohttp.ClientError, asyncio.TimeoutError):
             return []
 
     def _render_changelog(self, entries):
@@ -108,7 +112,9 @@ class Utility(commands.Cog):
             return
         try:
             message = await channel.fetch_message(payload.message_id)
-        except discord.NotFound:
+        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+            return
+        if message.guild is None:
             return
 
         pins_channel = discord.utils.get(
@@ -122,11 +128,17 @@ class Utility(commands.Cog):
                 embed.set_image(url=message.attachments[0].url)
             embed.add_field(name="Link", value=f"[Jump to message]({message.jump_url})", inline=False)
             await pins_channel.send(embed=embed, silent=True)
-            await message.add_reaction('✅')
-            user = payload.member or await message.guild.fetch_member(payload.user_id)
-            await message.remove_reaction(payload.emoji, user)
+            try:
+                await message.add_reaction('✅')
+                user = payload.member or await message.guild.fetch_member(payload.user_id)
+                await message.remove_reaction(payload.emoji, user)
+            except (discord.Forbidden, discord.NotFound, discord.HTTPException):
+                pass
         else:
-            await message.add_reaction('❌')
+            try:
+                await message.add_reaction('❌')
+            except (discord.Forbidden, discord.NotFound, discord.HTTPException):
+                pass
 
     async def _fetch_url(self, session, url):
         async with session.get(url) as response:
@@ -152,7 +164,8 @@ class Utility(commands.Cog):
     @commands.command(name='gif')
     async def send_gif(self, ctx):
         try:
-            async with aiohttp.ClientSession() as session:
+            timeout = aiohttp.ClientTimeout(total=HTTP_TIMEOUT_SECONDS)
+            async with aiohttp.ClientSession(timeout=timeout) as session:
                 resp = await session.get(
                     f"https://api.giphy.com/v1/gifs/random?api_key={GIPHY_API_KEY}&tag=bowling&rating=g"
                 )
@@ -186,7 +199,8 @@ class Utility(commands.Cog):
     @commands.command()
     async def roulette(self, ctx):
         try:
-            async with aiohttp.ClientSession() as session:
+            timeout = aiohttp.ClientTimeout(total=HTTP_TIMEOUT_SECONDS)
+            async with aiohttp.ClientSession(timeout=timeout) as session:
                 resp = await session.get(f"https://api.giphy.com/v1/gifs/random?api_key={GIPHY_API_KEY}")
                 data = await resp.json()
                 url = data.get('data', {}).get('images', {}).get('original', {}).get('url')
@@ -199,7 +213,8 @@ class Utility(commands.Cog):
 
     @commands.command()
     async def cat(self, ctx):
-        async with aiohttp.ClientSession() as session:
+        timeout = aiohttp.ClientTimeout(total=HTTP_TIMEOUT_SECONDS)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
             try:
                 data = await self._fetch_url(session, 'https://api.thecatapi.com/v1/images/search')
                 if data:
@@ -213,7 +228,8 @@ class Utility(commands.Cog):
 
     @commands.command()
     async def dog(self, ctx):
-        async with aiohttp.ClientSession() as session:
+        timeout = aiohttp.ClientTimeout(total=HTTP_TIMEOUT_SECONDS)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
             try:
                 data = await self._fetch_url(session, 'https://dog.ceo/api/breeds/image/random')
                 if data and data['status'] == 'success':
@@ -273,8 +289,6 @@ class Utility(commands.Cog):
 `!currenttime` - Shows the current server time.
 `!github` - Links to the bot source repository.
 `!changelog [count]` - Shows recent commit summaries.
-`!awscost` - Shows AWS month-to-date and projected monthly cost (admin only).
-`!statusreport` - Shows EC2/runtime status with a summary plus attachment (admin only).
 `!lore <topic>` - Investigate this channel's history with source-message links.
 `!lore before:YYYY-MM-DD <topic>` - Search an earlier slice of this channel (UTC).
 `!recap [days]` - Catch up on this channel; 1-30 days, default 7.

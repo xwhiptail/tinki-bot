@@ -16,11 +16,11 @@ class Personas(commands.Cog):
 
     def _load_personas(self):
         try:
-            with open(PERSONA_FILE, 'r') as f:
+            with open(PERSONA_FILE, 'r', encoding='utf-8') as f:
                 self.personas = json.load(f)
             if 'cute' in self.personas:
                 self.current_persona = 'cute'
-        except FileNotFoundError:
+        except (FileNotFoundError, json.JSONDecodeError):
             self.personas = {}
 
     def save_personas(self):
@@ -28,9 +28,9 @@ class Personas(commands.Cog):
 
     def _load_conversations(self):
         try:
-            with open(CONVERSATION_FILE, 'r') as f:
+            with open(CONVERSATION_FILE, 'r', encoding='utf-8') as f:
                 self.conversations = json.load(f)
-        except FileNotFoundError:
+        except (FileNotFoundError, json.JSONDecodeError):
             self.conversations = {}
 
     def save_conversations(self):
