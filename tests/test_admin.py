@@ -538,19 +538,22 @@ class TestAdminAWSCost:
         copyfile_mock.assert_called_once_with(source, target)
         copy2_mock.assert_not_called()
 
-    def test_copy_deploy_dir_uses_copytree_with_copyfile(self):
-        source = Path("/tmp/source-dir")
-        target = Path("/tmp/target-dir")
+    def test_copy_deploy_dir_copies_files_without_copystat(self, tmp_path):
+        source = tmp_path / "source-dir"
+        (source / "sub").mkdir(parents=True)
+        (source / "a.py").write_text("a = 1\n", encoding="utf-8")
+        (source / "sub" / "b.py").write_text("b = 2\n", encoding="utf-8")
+        target = tmp_path / "target-dir"
+        target.mkdir()
 
-        with patch("cogs.admin.shutil.copytree") as copytree_mock:
+        with patch("cogs.admin.shutil.copystat") as copystat_mock, \
+             patch("cogs.admin.shutil.copy2") as copy2_mock:
             self.cog._copy_deploy_dir(source, target)
 
-        copytree_mock.assert_called_once_with(
-            source,
-            target,
-            dirs_exist_ok=True,
-            copy_function=shutil.copyfile,
-        )
+        assert (target / "a.py").read_text(encoding="utf-8") == "a = 1\n"
+        assert (target / "sub" / "b.py").read_text(encoding="utf-8") == "b = 2\n"
+        copystat_mock.assert_not_called()
+        copy2_mock.assert_not_called()
 
     def test_format_deploy_error_sanitizes_github_503(self):
         message = self.cog._format_deploy_error(

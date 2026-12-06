@@ -88,7 +88,15 @@ class Admin(commands.Cog):
         shutil.copyfile(source, target)
 
     def _copy_deploy_dir(self, source: Path, target: Path) -> None:
-        shutil.copytree(source, target, dirs_exist_ok=True, copy_function=shutil.copyfile)
+        target.mkdir(parents=True, exist_ok=True)
+        for item in source.rglob("*"):
+            rel = item.relative_to(source)
+            dst = target / rel
+            if item.is_dir():
+                dst.mkdir(parents=True, exist_ok=True)
+            else:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(item, dst)
 
     def _host_admin_allowed(self, author) -> bool:
         return user_matches(author, USER_WHIPTAIL_ID, 'whiptail')
