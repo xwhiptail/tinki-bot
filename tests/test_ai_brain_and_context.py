@@ -279,15 +279,17 @@ class TestAIBrain:
         assert "gremlin" not in config.GREMLIN_SYSTEM_STYLE.lower()
         assert "goblin" not in config.GREMLIN_SYSTEM_STYLE.lower()
 
-    def test_gremlin_system_style_is_cute_alt_baddie_not_roast_first(self):
+    def test_gremlin_system_style_is_bubbly_and_nice_with_kawaii_ascii(self):
         style = config.GREMLIN_SYSTEM_STYLE
 
-        assert "cute alt baddie energy" in style
-        assert "sup bitches" in style
-        assert "rude-familiar greetings" in style
-        assert "playful teasing" in style
+        assert "NOT a horse girl" in style
+        assert "Uma Musume horse girls" in style
+        assert "bubbly" in style
+        assert "nice" in style
+        assert "kawaii Japanese ASCII" in style
+        assert "sup bitches" not in style
+        assert "rude-familiar greetings" not in style
         assert "roast people" not in style
-        assert "cringe-wholesome" not in style
         assert "genuine harassment" not in style
 
     def test_gremlin_system_style_keeps_tinki_gnome_coded(self):

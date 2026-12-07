@@ -49,7 +49,8 @@ class TestAIContextGathering:
     async def test_troubleshooting_first_reply_explains_how_to_answer(self):
         from cogs.ai_troubleshooting import TROUBLESHOOTING_REPLY_HINT
         cog = make_ai_cog()
-        message = make_message("Tinki help fix my PC crashes")
+        cog.bot.user = SimpleNamespace(id=99)
+        message = make_message("<@99> help fix my PC crashes")
         message.guild = None
         message.author.id = 123
         message.author.display_name = "Tester"
@@ -72,7 +73,8 @@ class TestAIContextGathering:
 
     async def test_addressed_computer_troubleshooting_automatically_gathers_context(self):
         cog = make_ai_cog()
-        message = make_message("Tinki can you diagnose Lhea's computer problems?")
+        cog.bot.user = SimpleNamespace(id=99)
+        message = make_message("<@99> can you diagnose Lhea's computer problems?")
         message.author.id = 123
         message.author.display_name = "Tester"
         cog._troubleshooting_context = AsyncMock(return_value="Recent reports: Lhea's PC black screens. Prior attempt: Win+Ctrl+Shift+B did nothing.")
@@ -99,10 +101,11 @@ class TestAIContextGathering:
 
     async def test_mentioned_computer_help_keeps_partial_history_for_generation(self):
         cog = make_ai_cog()
-        message = make_message("Tinki can you help <@321> with ongoing computer issues? Consider all the things Lhea tried in the past")
+        cog.bot.user = SimpleNamespace(id=99)
+        message = make_message("<@99> can you help <@321> with ongoing computer issues? Consider all the things Lhea tried in the past")
         message.author.id, message.author.display_name = 123, "Whippy"
         lhea = SimpleNamespace(id=321, display_name="lhea", bot=False)
-        message.mentions = [lhea]
+        message.mentions = [cog.bot.user, lhea]
         message.channel.id = 11
         message.channel.permissions_for.return_value = SimpleNamespace(view_channel=True, read_message_history=True)
         message.guild = SimpleNamespace(id=1, me=cog.bot.user, get_channel=lambda _: message.channel)
@@ -313,8 +316,8 @@ class TestAIRandomMessageTracking:
 
         messages = completion_mock.await_args.kwargs["messages"]
         prompt_text = "\n".join(message["content"] for message in messages)
-        assert "playful tease" in prompt_text
-        assert "cute alt baddie" in prompt_text
+        assert "bubbly, nice" in prompt_text
+        assert "kawaii Japanese ASCII" in prompt_text
         assert "roast" not in prompt_text.lower()
         assert "Do NOT be wholesome" not in prompt_text
 
@@ -332,8 +335,8 @@ class TestAIRandomMessageTracking:
 
         messages = completion_mock.await_args.kwargs["messages"]
         prompt_text = "\n".join(message["content"] for message in messages)
-        assert "playful tease" in prompt_text
-        assert "cute alt baddie" in prompt_text
+        assert "bubbly, nice" in prompt_text
+        assert "kawaii Japanese ASCII" in prompt_text
         assert "roast" not in prompt_text.lower()
         assert "sharp-tongued" not in prompt_text
 

@@ -74,7 +74,7 @@ class TestUtilityChangelog:
         assert "!uptime" in sent_text
         assert "`!emote [name] [1x-4x]` - search 7TV, preview results in the picker, choose a size, and send" in sent_text
         assert "`@Tinki-bot <Discord message link> [instruction]`" in sent_text
-        assert "Messages that say `Tinki` or `Tinki-bot`" in sent_text
+        assert "Messages that say `Tinki` or `Tinki-bot`" not in sent_text
         assert "Addressed messages with public web links or image attachments" in sent_text
         assert "!lore <topic>" in sent_text
         assert "!recap [days]" in sent_text

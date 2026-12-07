@@ -156,23 +156,6 @@ DISCORD_MESSAGE_LINK_PATTERN = re.compile(
     r"https?://(?:(?:ptb|canary)\.)?discord(?:app)?\.com/channels/"
     r"(?P<guild_id>@me|\d+)/(?P<channel_id>\d+)/(?P<message_id>\d+)"
 )
-TINKI_NAME_REFERENCE_PATTERN = re.compile(r"\btinki(?:[-\s]?bot)?\b", re.IGNORECASE)
-TINKI_GENERIC_BOT_REFERENCE_PATTERN = re.compile(
-    r"\b(?:the|this|that|our|your)\s+bot\b(?!\s+lane\b)",
-    re.IGNORECASE,
-)
-TINKI_PRONOUN_STATUS_PATTERN = re.compile(
-    r"\bshe\s+(?:ain't|isn't|is not|wasn't|was not)\s+(?:working|replying|responding)\b"
-    r"|"
-    r"\bshe(?:'s| is| was)?\s+"
-    r"(?:(?:still|so|very|really|fucking|kinda)\s+)*"
-    r"(?:broken|broke|dead|down|offline|hallucinating|gaslit|gaslighting)\b"
-    r"|"
-    r"\bshe(?:'s| is| was)?\s+(?:(?:still|actually|really)\s+)*(?:alive|back|up)\b"
-    r"|"
-    r"\bshe\s+(?:replied|responded|answered)\b",
-    re.IGNORECASE,
-)
 TINKI_SELF_DEAD_PATTERN = re.compile(
     r"\b(?:tinki(?:[-\s]?bot)?|(?:the|this|that|our|your)\s+bot)\b.{0,40}"
     r"\b(?:dead|broken|broke|down|offline|not\s+working|not\s+replying|not\s+responding)\b"
@@ -378,21 +361,6 @@ class AI(TroubleshootingMixin, commands.Cog):
                 return True
         return False
 
-    def _first_tinki_text_reference_index(self, content: str):
-        match = TINKI_NAME_REFERENCE_PATTERN.search(content)
-        return match.start() if match else None
-
-    def _message_talks_about_tinki_in_text(self, message) -> bool:
-        content = str(getattr(message, "content", "") or "")
-        if not content or content.lstrip().startswith(("!", "$")):
-            return False
-        reference_index = self._first_tinki_text_reference_index(content)
-        if reference_index is None:
-            return False
-        link_match = DISCORD_MESSAGE_LINK_PATTERN.search(content)
-        link_start = link_match.start() if link_match else None
-        return link_start is None or reference_index < link_start
-
     def _strip_bot_mention(self, text: str) -> str:
         stripped = text
         for token in self._bot_mention_tokens():
@@ -521,12 +489,12 @@ class AI(TroubleshootingMixin, commands.Cog):
                     "role": "system",
                     "content": self._system_style(
                         "Generate ONE unprompted thought you might randomly blurt out in Discord. "
-                        "Could be a hot take about Azeroth, a tinkering disaster, a Hunter complaint, "
-                        "a cute alt baddie gamer quip, or pure tiny-engineer chaos. "
+                        "Could be an upbeat take about Azeroth, a cute tinkering moment, a Hunter daydream, "
+                        "or bubbly gnome cheer with kawaii Japanese ASCII. "
                         "No disclaimers, no greetings, no hashtags. Just the line itself."
                     ),
                 },
-                {"role": "user", "content": "Give me one cute alt baddie gnome hunter thought."},
+                {"role": "user", "content": "Give me one bubbly, nice cutesy gnome hunter thought."},
             ],
             max_tokens=50,
             temperature=1.2,
@@ -543,8 +511,8 @@ class AI(TroubleshootingMixin, commands.Cog):
                     "role": "system",
                     "content": self._system_style(
                         "You are reacting to someone reacting to your message. "
-                        "Make a short playful tease or cute alt baddie quip about their reaction or vibe. "
-                        "Keep it affectionate and 1-2 sentences max."
+                        "Make a short bubbly, nice, upbeat reply about their reaction or vibe, with kawaii Japanese ASCII if it fits. "
+                        "Keep it warm and 1-2 sentences max."
                     ),
                 },
                 {
@@ -552,7 +520,7 @@ class AI(TroubleshootingMixin, commands.Cog):
                     "content": (
                         f'Your original message was:\n"{original_text}"\n\n'
                         f"The user '{username}' reacted with '{emoji}'. "
-                        "Write a short playful tease. Keep it cute, alt, baddie, gnomey, and a little scuffed at the edges."
+                        "Write a short bubbly, nice reply with cheerful gnome energy and kawaii Japanese ASCII if it lands."
                     ),
                 },
             ],
@@ -571,8 +539,8 @@ class AI(TroubleshootingMixin, commands.Cog):
                     "role": "system",
                     "content": self._system_style(
                         "You are replying to someone who replied to your earlier message. "
-                        "Make it sound like a cute alt baddie gnome answering their take. "
-                        "Use a playful tease, 1-2 sentences, no serious advice."
+                        "Make it sound like a bubbly, nice cutesy gnome answering their take with cheerful Uma-style enthusiasm. "
+                        "Keep it warm and 1-2 sentences, no serious advice."
                     ),
                 },
                 {
@@ -580,7 +548,7 @@ class AI(TroubleshootingMixin, commands.Cog):
                     "content": (
                         f'Your original message was:\n"{original_text}"\n\n'
                         f'The user "{user.display_name}" replied with:\n"{user_text}"\n\n'
-                        "Write a short playful tease with cute alt baddie gnome energy and a scuffed little edge."
+                        "Write a short bubbly, nice reply with cheerful gnome energy and kawaii Japanese ASCII if it fits."
                     ),
                 },
             ],
@@ -1191,9 +1159,7 @@ class AI(TroubleshootingMixin, commands.Cog):
                 await message.channel.send(f'{message.author.mention} Sorry, something went wrong on my side.')
             return
 
-        mentions_bot_in_text = self._message_mentions_bot_in_text(message)
-        talks_about_tinki_in_text = self._message_talks_about_tinki_in_text(message)
-        addressed_in_text = mentions_bot_in_text or talks_about_tinki_in_text
+        addressed_in_text = self._message_mentions_bot_in_text(message)
 
         replied_to = None
         if message.reference is not None and addressed_in_text and not message.content.startswith('!'):

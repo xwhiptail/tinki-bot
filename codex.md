@@ -124,8 +124,8 @@ cogs/
 
 ## Bot Architecture
 
-- Personality: `GREMLIN_SYSTEM_STYLE` in `config.py` - cutesy gnome energy with a soft grunge side, short replies, no therapy talk.
-- AI listener: `cogs/ai.py`. Tinki should only wake when addressed by an actual ping or by saying `Tinki`/`Tinki-bot`.
+- Personality: `GREMLIN_SYSTEM_STYLE` in `config.py` - bubbly, nice cutesy gnome energy (like Uma Musume horse girls, without being a horse girl) with kawaii Japanese ASCII (kaomoji), short replies, no therapy talk.
+- AI listener: `cogs/ai.py`. Tinki should only wake when addressed by an actual direct ping (`<@id>` / `<@!id>`).
 - Discord message links: addressed messages can make Tinki reply directly to accessible linked messages in the current server.
 - Public web links: addressed messages can fetch compact page title/description context via `utils/link_context.py`.
 - Image attachments: addressed image attachments are sent to the vision-capable OpenAI model.

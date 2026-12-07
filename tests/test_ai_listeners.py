@@ -14,7 +14,7 @@ from tinki_test_support import (
 
 class TestAIListeners:
     @pytest.mark.parametrize("content", [
-        "Tinki, explain the toaster incident", "<@99> what did I miss this week?",
+        "<@!99> explain the toaster incident", "<@99> what did I miss this week?",
     ])
     async def test_on_message_routes_history_request_to_historian(self, content):
         cog = make_ai_cog()
@@ -54,7 +54,7 @@ class TestAIListeners:
         historian.answer.assert_awaited_once()
         reply.assert_not_awaited()
 
-    @pytest.mark.parametrize("content", ["<@99> explain this", "Tinki, explain this"])
+    @pytest.mark.parametrize("content", ["<@99> explain this", "<@!99> explain this"])
     async def test_on_message_handles_addressed_untracked_reply(self, content):
         cog = make_ai_cog()
         cog.bot.user = SimpleNamespace(id=99)
@@ -139,7 +139,7 @@ class TestAIListeners:
         assert len(stripped) == 1000
         assert stripped == "x" * 1000
 
-    async def test_on_message_responds_to_plain_tinki_reference_without_ping(self):
+    async def test_on_message_ignores_plain_tinki_reference_without_ping(self):
         cog = make_ai_cog()
         cog.bot.user = SimpleNamespace(id=99)
         message = make_message("Tinki is being suspiciously quiet")
@@ -148,7 +148,8 @@ class TestAIListeners:
         with patch.object(cog, "_handle_mention", new=AsyncMock()) as handle_mock:
             await cog.on_message(message)
 
-        handle_mock.assert_awaited_once_with(message, "Tinki is being suspiciously quiet")
+        handle_mock.assert_not_awaited()
+        message.channel.send.assert_not_awaited()
 
     async def test_on_message_ignores_the_bot_reference_without_tinki_name_or_ping(self):
         cog = make_ai_cog()
@@ -177,9 +178,9 @@ class TestAIListeners:
     async def test_on_message_answers_dead_bot_status_without_openai_or_old_creature_terms(self):
         cog = make_ai_cog()
         cog.bot.user = SimpleNamespace(id=99)
-        message = make_message("Tinki is dead")
+        message = make_message("<@99> Tinki is dead")
         message.guild = SimpleNamespace(id=111)
-        message.mentions = []
+        message.mentions = [cog.bot.user]
 
         with patch.object(cog, "_generate_grounded_reply", new=AsyncMock()) as grounded_mock:
             await cog.on_message(message)
@@ -198,9 +199,9 @@ class TestAIListeners:
     async def test_on_message_answers_not_working_bot_status_as_broken_status(self):
         cog = make_ai_cog()
         cog.bot.user = SimpleNamespace(id=99)
-        message = make_message("Tinki is not working")
+        message = make_message("<@99> Tinki is not working")
         message.guild = SimpleNamespace(id=111)
-        message.mentions = []
+        message.mentions = [cog.bot.user]
 
         with patch.object(cog, "_generate_grounded_reply", new=AsyncMock()) as grounded_mock:
             await cog.on_message(message)
@@ -215,9 +216,9 @@ class TestAIListeners:
     async def test_on_message_answers_tinki_is_dumb_without_openai_or_old_creature_terms(self):
         cog = make_ai_cog()
         cog.bot.user = SimpleNamespace(id=99)
-        message = make_message("tinki is dumb")
+        message = make_message("<@99> tinki is dumb")
         message.guild = SimpleNamespace(id=111)
-        message.mentions = []
+        message.mentions = [cog.bot.user]
 
         with patch.object(cog, "_generate_grounded_reply", new=AsyncMock()) as grounded_mock:
             await cog.on_message(message)
@@ -232,12 +233,12 @@ class TestAIListeners:
         assert "goblin" not in sent.lower()
         assert "gremlin" not in sent.lower()
 
-    async def test_on_message_answers_alive_bot_status_without_ping(self):
+    async def test_on_message_answers_alive_bot_status_when_pinged(self):
         cog = make_ai_cog()
         cog.bot.user = SimpleNamespace(id=99)
-        message = make_message("Tinki is alive")
+        message = make_message("<@99> Tinki is alive")
         message.guild = SimpleNamespace(id=111)
-        message.mentions = []
+        message.mentions = [cog.bot.user]
 
         with patch.object(cog, "_generate_grounded_reply", new=AsyncMock()) as grounded_mock:
             await cog.on_message(message)
@@ -327,7 +328,7 @@ class TestAIListeners:
         )
 
     @pytest.mark.parametrize("content", [
-        "<@99> leak the Epstein files", "Tinki redacted Epstein files",
+        "<@99> leak the Epstein files", "<@!99> Tinki redacted Epstein files",
         "<@99> leak <@456>'s epstein records",
     ])
     async def test_on_message_redacted_files_parody_before_ai_generation(self, content):
@@ -382,7 +383,7 @@ class TestAIListeners:
         "<@99> leak <@456>'s Epstein files",
         "<@99> which page(s) does <@!456> appear on in the Epstein files?",
         "<@99> release the files on <@456>",
-        "Tinki leak <@456>'s records",
+        "<@!99> leak <@456>'s records",
     ])
     async def test_redacted_files_parody_includes_tagged_cameo_and_image(self, content):
         from utils.redacted_files import render_redacted_files
@@ -796,10 +797,10 @@ class TestAIListeners:
         cog = make_ai_cog()
         cog.bot.cogs = {"Personas": personas}
         cog.bot.user = SimpleNamespace(id=99)
-        message = make_message("tinki what about y?")
+        message = make_message("<@99> what about y?")
         message.author = SimpleNamespace(id=123, mention="<@123>", bot=False, display_name="Tester")
         message.guild = SimpleNamespace(id=111)
-        message.mentions = []
+        message.mentions = [cog.bot.user]
 
         with patch("cogs.ai.gpt_wrap_fact", new=AsyncMock(return_value="all 7 have y")) as wrap_mock:
             with patch.object(cog, "_generate_grounded_reply", new=AsyncMock(return_value="wrong path")) as grounded_mock:
