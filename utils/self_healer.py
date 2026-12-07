@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
@@ -13,6 +14,8 @@ import shutil
 import sys
 import tempfile
 from typing import Iterable, List, Optional
+
+import aiohttp
 
 TRACEBACK_FILE_PATTERN = re.compile(r'File "([^"]+)", line (\d+)')
 CODE_CHANGE_ACTION_PATTERN = re.compile(
@@ -110,17 +113,32 @@ def gather_code_change_context(request_text: str, repo_root: Path, max_files: in
         lines = path.read_text(encoding="utf-8").splitlines()[:max_lines]
         numbered = [f"{idx + 1}: {line}" for idx, line in enumerate(lines)]
         sections.append(f"### {rel}\n" + "\n".join(numbered))
+    readme_path = repo_root / "README.md"
+    if readme_path.is_file():
+        readme_lines = readme_path.read_text(encoding="utf-8").splitlines()
+        tail_start = max(0, len(readme_lines) - 60)
+        numbered_readme = [f"{tail_start + idx + 1}: {line}" for idx, line in enumerate(readme_lines[tail_start:])]
+        sections.append("### README.md (tail)\n" + "\n".join(numbered_readme))
     return "\n\n".join(sections)
 
 
-def is_allowed_patch_path(rel_path: str, repo_root: Path) -> bool:
-    """Allow edits only to bot Python modules/tests, never self-heal or secrets."""
+def is_allowed_patch_path(
+    rel_path: str,
+    repo_root: Path,
+    *,
+    allow_new: bool = False,
+    allow_docs: bool = False,
+) -> bool:
+    """Allow edits only to bot Python modules/tests (and docs when enabled), never self-heal or secrets."""
     norm = normalize_rel_path(rel_path)
     if not norm or norm.startswith("/") or ".." in Path(norm).parts:
         return False
     if norm in PROTECTED_SELF_HEAL_FILES:
         return False
-    if norm not in {"tinki-bot.py", "config.py"} and not (
+    allowed_exact = {"tinki-bot.py", "config.py"}
+    if allow_docs:
+        allowed_exact |= {"README.md", "docs/internals.md"}
+    if norm not in allowed_exact and not (
         norm.startswith(("cogs/", "utils/", "tests/")) and norm.endswith(".py")
     ):
         return False
@@ -129,7 +147,9 @@ def is_allowed_patch_path(rel_path: str, repo_root: Path) -> bool:
         candidate.relative_to(repo_root.resolve())
     except ValueError:
         return False
-    return candidate.is_file()
+    if candidate.is_file():
+        return True
+    return allow_new and norm.startswith(("cogs/", "utils/", "tests/")) and norm.endswith(".py")
 
 
 def traceback_signature(tb_text: str, repo_root: Path) -> str:
@@ -178,8 +198,25 @@ def extract_traceback_context(tb_text: str, repo_root: Path, radius: int = 30) -
     return "\n\n".join(sections)
 
 
-def parse_fix_payload(raw_text: str, repo_root: Path) -> Optional[FixProposal]:
-    """Parse and validate a JSON fix proposal against repo_root."""
+def _added_command_names(added_text: str) -> set[str]:
+    names: set[str] = set()
+    for match in re.finditer(r"@commands\.command\(([^)]*)\)", added_text):
+        name_match = re.search(r"name\s*=\s*['\"]([A-Za-z0-9_]+)['\"]", match.group(1))
+        if name_match:
+            names.add(name_match.group(1).lower())
+    for match in re.finditer(r"@commands\.command(?:\([^)]*\))?\s*\n\s*async\s+def\s+([A-Za-z0-9_]+)\s*\(", added_text):
+        names.add(match.group(1).lower())
+    return names
+
+
+def parse_fix_payload(
+    raw_text: str,
+    repo_root: Path,
+    *,
+    additive_only: bool = False,
+    existing_commands: Iterable[str] = (),
+) -> Optional[FixProposal]:
+    """Parse and validate a JSON fix/feature proposal against repo_root."""
     text = (raw_text or "").strip()
     if text.startswith("```"):
         text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.DOTALL).strip()
@@ -194,6 +231,7 @@ def parse_fix_payload(raw_text: str, repo_root: Path) -> Optional[FixProposal]:
     if not diagnosis or not isinstance(raw_edits, list) or not raw_edits or len(raw_edits) > 6:
         return None
 
+    existing_cmd_set = {str(cmd).lower() for cmd in existing_commands}
     edits: List[PatchEdit] = []
     for item in raw_edits:
         if not isinstance(item, dict):
@@ -202,24 +240,48 @@ def parse_fix_payload(raw_text: str, repo_root: Path) -> Optional[FixProposal]:
         search = item.get("search")
         replace = item.get("replace")
         if (
-            not is_allowed_patch_path(norm_path, repo_root)
+            not is_allowed_patch_path(
+                norm_path,
+                repo_root,
+                allow_new=additive_only,
+                allow_docs=additive_only,
+            )
             or not isinstance(search, str)
-            or not search
             or not isinstance(replace, str)
         ):
             return None
-        target_text = (repo_root / norm_path).read_text(encoding="utf-8")
-        if target_text.count(search) != 1:
-            return None
+        target_path = repo_root / norm_path
+        if not target_path.exists():
+            if not additive_only or search != "" or not replace.strip():
+                return None
+            added_text = replace
+        else:
+            if not search:
+                return None
+            target_text = target_path.read_text(encoding="utf-8")
+            if target_text.count(search) != 1:
+                return None
+            if additive_only and (search not in replace or replace == search):
+                return None
+            added_text = replace.replace(search, "", 1)
+
+        if additive_only and existing_cmd_set:
+            if _added_command_names(added_text) & existing_cmd_set:
+                return None
         edits.append(PatchEdit(path=norm_path, search=search, replace=replace))
     return FixProposal(diagnosis=diagnosis[:400], edits=edits)
 
 
 def apply_edits_to_tree(root: Path, edits: Iterable[PatchEdit]) -> List[Path]:
-    """Apply validated search/replace edits to files under root."""
+    """Apply validated search/replace edits (or new files) under root."""
     modified: List[Path] = []
     for edit in edits:
         target = root / edit.path
+        if edit.search == "" and not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(edit.replace, encoding="utf-8")
+            modified.append(target)
+            continue
         content = target.read_text(encoding="utf-8")
         if content.count(edit.search) != 1:
             raise ValueError(f"Edit target not unique in {edit.path}")
@@ -307,9 +369,10 @@ def backup_and_apply_fix(
             continue
         seen.add(edit.path)
         src = repo_root / edit.path
-        dst = backup_path / edit.path
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
+        if src.is_file():
+            dst = backup_path / edit.path
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
 
     apply_edits_to_tree(repo_root, edits)
 
@@ -338,3 +401,62 @@ def restore_backup(repo_root: Path, backup_path: Path) -> List[str]:
         shutil.copy2(item, target)
         restored.append(rel)
     return restored
+
+
+def _github_owner_repo(repo_url: str) -> Optional[str]:
+    match = re.search(r"github\.com[:/]([^/]+/[^/.\s]+?)(?:\.git)?/?$", (repo_url or "").strip())
+    return match.group(1) if match else None
+
+
+async def push_edits_to_github(
+    repo_root: Path,
+    edits: List[PatchEdit],
+    commit_message: str,
+    repo_url: str,
+    branch: str = "main",
+) -> tuple[bool, str]:
+    """Push modified/new files to GitHub main via Contents API before deploying."""
+    token = (os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN") or "").strip()
+    if not token:
+        return False, "GITHUB_TOKEN not set"
+    owner_repo = _github_owner_repo(repo_url)
+    if not owner_repo:
+        return False, "invalid GITHUB_REPO_URL"
+
+    with tempfile.TemporaryDirectory(prefix="tinki-gh-") as tmp_dir:
+        stage_repo = Path(tmp_dir) / "repo"
+        await asyncio.to_thread(_copy_stage_tree, repo_root, stage_repo)
+        await asyncio.to_thread(apply_edits_to_tree, stage_repo, edits)
+
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "tinki-bot-self-heal",
+        }
+        unique_paths = sorted({edit.path for edit in edits})
+        try:
+            async with aiohttp.ClientSession(headers=headers, timeout=aiohttp.ClientTimeout(total=20)) as session:
+                for rel_path in unique_paths:
+                    api_url = f"https://api.github.com/repos/{owner_repo}/contents/{rel_path}"
+                    sha = None
+                    async with session.get(api_url, params={"ref": branch}) as get_resp:
+                        if get_resp.status == 200:
+                            payload = await get_resp.json()
+                            sha = payload.get("sha")
+                        elif get_resp.status != 404:
+                            return False, f"GitHub GET {rel_path} HTTP {get_resp.status}"
+
+                    content_bytes = (stage_repo / rel_path).read_bytes()
+                    body = {
+                        "message": f"{commit_message} ({rel_path})",
+                        "content": base64.b64encode(content_bytes).decode("ascii"),
+                        "branch": branch,
+                    }
+                    if sha:
+                        body["sha"] = sha
+                    async with session.put(api_url, json=body) as put_resp:
+                        if put_resp.status not in (200, 201):
+                            return False, f"GitHub PUT {rel_path} HTTP {put_resp.status}"
+        except Exception as exc:
+            return False, f"GitHub sync error: {type(exc).__name__}"
+    return True, f"pushed {len(unique_paths)} file(s) to GitHub {branch}"

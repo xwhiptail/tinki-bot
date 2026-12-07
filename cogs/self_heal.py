@@ -15,6 +15,7 @@ from discord.ext import commands
 
 from config import (
     CHANNEL_BOT_TEST,
+    GITHUB_REPO_URL,
     OPENAI_MODEL,
     SELF_HEAL_BACKUP_DIR,
     SELF_HEAL_ENABLED,
@@ -29,6 +30,7 @@ from utils.self_healer import (
     extract_traceback_context,
     gather_code_change_context,
     parse_fix_payload,
+    push_edits_to_github,
     restore_backup,
     stage_and_test_fix,
     traceback_signature,
@@ -172,6 +174,25 @@ class SelfHeal(commands.Cog):
             await self._notify_bot_test(msg)
             return False
 
+        gh_ok, gh_note = await push_edits_to_github(
+            self.repo_root,
+            proposal.edits,
+            f"Tinki self-update: {proposal.diagnosis[:72]}",
+            GITHUB_REPO_URL,
+        )
+        if not gh_ok and gh_note != "GITHUB_TOKEN not set":
+            msg = (
+                f"⚠️ Staged pytest passed (`{stage_result.summary}`), but GitHub sync failed (`{gh_note}`). "
+                "Aborting deploy so GitHub stays in sync."
+            )
+            if reply_channel is not None and getattr(reply_channel, "name", None) != CHANNEL_BOT_TEST:
+                try:
+                    await reply_channel.send(msg[:1900])
+                except Exception:
+                    pass
+            await self._notify_bot_test(msg)
+            return False
+
         backup_path = await asyncio.to_thread(
             backup_and_apply_fix,
             self.repo_root,
@@ -192,6 +213,7 @@ class SelfHeal(commands.Cog):
             f"🔧 Verified ({stage_result.summary}) for {label}:\n"
             f"Summary: {proposal.diagnosis}\n"
             f"Files: `{edited_files}`\n"
+            f"GitHub: {gh_note}\n"
             "Restarting service to deploy... (>w<)"
         )
         if reply_channel is not None and getattr(reply_channel, "name", None) != CHANNEL_BOT_TEST:
@@ -220,27 +242,35 @@ class SelfHeal(commands.Cog):
 
     async def _propose_code_change(self, request_text: str, code_context: str):
         prompt = (
-            f"A Discord user asked Tinki to make this code change:\n{request_text}\n\n"
-            f"Relevant source files:\n{code_context}\n\n"
+            f"A Discord user asked Tinki to add this new feature/command:\n{request_text}\n\n"
+            f"Relevant source files & README.md:\n{code_context}\n\n"
             "Return ONLY valid JSON with this exact schema:\n"
-            '{"diagnosis": "1-2 sentence summary of the change", "can_fix": true/false, '
+            '{"diagnosis": "1-2 sentence summary of the addition", "can_fix": true/false, '
             '"edits": [{"path": "relative/path.py", "search": "exact existing text", "replace": "new text"}]}\n'
             "Rules:\n"
-            "- Make the smallest, cleanest change that fulfills the request.\n"
-            "- Every `search` string must match an exact unique snippet in the file.\n"
+            "- ADDITIVE ONLY: never modify or delete existing code or existing commands. "
+            "Every `replace` on an existing file MUST keep `search` verbatim and only insert/append new code.\n"
+            "- If the user asks to modify or remove existing code/commands, set can_fix=false.\n"
+            "- Always include an additive edit to `README.md` documenting the new feature/command.\n"
             "- If you add a new !command, remember tests/test_command_smoke.py checks all registered commands: "
-            "either keep existing smoke coverage happy or update tests/tinki_test_support.py if needed.\n"
+            "either keep existing smoke coverage happy or add a smoke/unit test in `tests/`.\n"
             "- Never touch secrets, env files, data files, or self_heal files."
         )
         client = get_openai_client()
         response = await create_response(
             client,
             model=OPENAI_MODEL,
-            instructions="You are a careful senior Python engineer implementing a requested feature in Tinki-bot.",
+            instructions="You are a careful senior Python engineer adding a new additive-only feature to Tinki-bot.",
             input=prompt,
         )
         raw = (getattr(response, "output_text", "") or "").strip()
-        return parse_fix_payload(raw, self.repo_root)
+        existing_commands = [cmd.name for cmd in getattr(self.bot, "commands", [])]
+        return parse_fix_payload(
+            raw,
+            self.repo_root,
+            additive_only=True,
+            existing_commands=existing_commands,
+        )
 
     async def handle_code_change_request(self, message, request_text: str) -> None:
         """Handle an addressed Discord request to edit Tinki's code, stage-test it, and deploy."""

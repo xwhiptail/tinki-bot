@@ -26,6 +26,7 @@ from utils.self_healer import (
 
 def make_self_heal_cog(tmp_path: Path):
     bot = MagicMock()
+    bot.commands = []
     bot.get_all_channels = MagicMock(return_value=[])
     cog = SelfHeal(bot)
     cog.repo_root = tmp_path / "repo"
@@ -76,6 +77,53 @@ class TestSelfHealerHelpers:
             "edits": [{"path": "cogs/self_heal.py", "search": "x", "replace": "y"}],
         })
         assert parse_fix_payload(bad_json, tmp_path) is None
+
+    def test_parse_fix_payload_additive_only_blocks_modifying_existing_code_and_commands(self, tmp_path):
+        (tmp_path / "cogs").mkdir()
+        (tmp_path / "cogs" / "utility.py").write_text("async def cat(ctx):\n    pass\n", encoding="utf-8")
+        (tmp_path / "README.md").write_text("# Tinki\n", encoding="utf-8")
+
+        modifying_json = json.dumps({
+            "diagnosis": "Change cat",
+            "can_fix": True,
+            "edits": [{"path": "cogs/utility.py", "search": "    pass", "replace": "    return 1"}],
+        })
+        assert parse_fix_payload(modifying_json, tmp_path, additive_only=True) is None
+
+        colliding_cmd_json = json.dumps({
+            "diagnosis": "Add cat command",
+            "can_fix": True,
+            "edits": [{
+                "path": "cogs/utility.py",
+                "search": "    pass",
+                "replace": "    pass\n\n@commands.command()\nasync def cat(ctx):\n    pass",
+            }],
+        })
+        assert parse_fix_payload(
+            colliding_cmd_json, tmp_path, additive_only=True, existing_commands=["cat"]
+        ) is None
+
+        additive_json = json.dumps({
+            "diagnosis": "Add hello command and docs",
+            "can_fix": True,
+            "edits": [
+                {
+                    "path": "cogs/utility.py",
+                    "search": "    pass",
+                    "replace": "    pass\n\n@commands.command()\nasync def hello(ctx):\n    pass",
+                },
+                {
+                    "path": "README.md",
+                    "search": "# Tinki",
+                    "replace": "# Tinki\n- `!hello` - say hi",
+                },
+            ],
+        })
+        proposal = parse_fix_payload(
+            additive_json, tmp_path, additive_only=True, existing_commands=["cat"]
+        )
+        assert proposal is not None
+        assert len(proposal.edits) == 2
 
     def test_backup_apply_and_restore_roundtrip(self, tmp_path):
         repo = tmp_path / "repo"
@@ -231,16 +279,40 @@ class TestSelfHealCog:
             channel=channel,
         )
         proposal_json = json.dumps({
-            "diagnosis": "Updated greeting to kawaii",
+            "diagnosis": "Added hiya constant",
             "can_fix": True,
-            "edits": [{"path": "cogs/utility.py", "search": "GREETING = 'hi'", "replace": "GREETING = 'hiya (>w<)'"}],
+            "edits": [{"path": "cogs/utility.py", "search": "GREETING = 'hi'", "replace": "GREETING = 'hi'\nHIYA = 'hiya (>w<)'"}],
         })
 
         with patch("cogs.self_heal.get_openai_client", return_value=MagicMock()), \
              patch("cogs.self_heal.create_response", new=AsyncMock(return_value=SimpleNamespace(output_text=proposal_json))), \
-             patch("cogs.self_heal.stage_and_test_fix", new=AsyncMock(return_value=StageTestResult(True, "723 passed"))):
+             patch("cogs.self_heal.stage_and_test_fix", new=AsyncMock(return_value=StageTestResult(True, "723 passed"))), \
+             patch("cogs.self_heal.push_edits_to_github", new=AsyncMock(return_value=(True, "pushed 1 file(s) to GitHub main"))):
             await cog.handle_code_change_request(message, "write hiya in your code")
 
-        assert target.read_text(encoding="utf-8") == "GREETING = 'hiya (>w<)'\n"
+        assert "HIYA = 'hiya (>w<)'" in target.read_text(encoding="utf-8")
+        assert "GREETING = 'hi'" in target.read_text(encoding="utf-8")
         cog._request_service_restart.assert_called_once()
         assert any("Verified (723 passed)" in c.args[0] for c in channel.send.await_args_list)
+
+    async def test_stage_apply_aborts_if_github_sync_fails_with_token(self, tmp_path):
+        cog = make_self_heal_cog(tmp_path)
+        (cog.repo_root / "cogs").mkdir()
+        target = cog.repo_root / "cogs" / "utility.py"
+        target.write_text("GREETING = 'hi'\n", encoding="utf-8")
+        channel = SimpleNamespace(name="general", send=AsyncMock())
+        cog._request_service_restart = MagicMock()
+        from utils.self_healer import FixProposal
+        proposal = FixProposal(
+            "Added hiya",
+            [PatchEdit("cogs/utility.py", "GREETING = 'hi'", "GREETING = 'hi'\nHIYA = 'hiya'")],
+        )
+
+        with patch("cogs.self_heal.stage_and_test_fix", new=AsyncMock(return_value=StageTestResult(True, "723 passed"))), \
+             patch("cogs.self_heal.push_edits_to_github", new=AsyncMock(return_value=(False, "GitHub PUT cogs/utility.py HTTP 403"))):
+            applied = await cog._stage_apply_and_restart("@Whippy's request", proposal, reply_channel=channel)
+
+        assert applied is False
+        assert target.read_text(encoding="utf-8") == "GREETING = 'hi'\n"
+        cog._request_service_restart.assert_not_called()
+        assert any("GitHub sync failed" in c.args[0] for c in channel.send.await_args_list)
