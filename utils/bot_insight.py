@@ -77,6 +77,22 @@ def maybe_bot_insight_reply(text: str) -> Optional[str]:
     if any(
         phrase in lowered
         for phrase in (
+            "deploy yourself",
+            "can you deploy",
+            "self-deploy",
+            "self deploy",
+        )
+    ):
+        return (
+            "Yes! Ping me with an additive feature request (like `@Tinki-bot add !hello to your code`) "
+            "and I'll update `README.md`, run staged `pytest`, sync to GitHub if `GITHUB_TOKEN` is set, "
+            "and restart myself with rollback protection. To pull an existing GitHub `main` commit, "
+            "whiptail can run `!deploy`."
+        )
+
+    if any(
+        phrase in lowered
+        for phrase in (
             "how are you hosted",
             "where are you hosted",
             "how do you deploy",

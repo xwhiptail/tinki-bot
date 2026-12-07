@@ -39,7 +39,7 @@
 - Replying directly to a previous Tinki AI reply passes `previous_response_id` for coherent multi-turn conversation threads.
 - Fresh gaming/world questions pull cached RSS/search context (`utils/current_awareness.py`), public URLs fetch page metadata (`utils/link_context.py`), and image attachments use vision input.
 
-## Self-Healing (`cogs/self_heal.py`, `utils/self_healer.py`)
-- Unhandled command and event exceptions trigger rate-limited AI diagnosis, staged `pytest` verification in a temp copy, backup of edited files, and automatic service restart with a startup crash-loop rollback guard.
+## Self-Healing & Self-Deploy (`cogs/self_heal.py`, `utils/self_healer.py`, `cogs/admin.py`)
+- Tinki can deploy herself: unhandled command/event exceptions trigger rate-limited AI diagnosis, staged `pytest`, backup, and automatic service restart with a startup crash-loop rollback guard.
 - Direct-pinged code-change requests (like `@Tinki-bot write ... into your code`) are additive-only (existing code and commands cannot be edited or removed), update `README.md`, run staged `pytest`, push to GitHub `main` when `GITHUB_TOKEN` is set, and then apply + restart.
-- `!selfhealstatus` and `!rollbackfix` let whiptail inspect or roll back an auto-applied fix.
+- `!deploy` (whiptail only) pulls the latest commit from GitHub `main` and restarts; `!selfhealstatus` and `!rollbackfix` let whiptail inspect or roll back an auto-applied fix.

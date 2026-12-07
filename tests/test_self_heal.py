@@ -162,6 +162,14 @@ class TestSelfHealerHelpers:
         assert not is_code_change_request("how does your code work?")
         assert not is_code_change_request("can you write a funny poem?")
 
+    def test_bot_insight_explains_self_deploy_capability(self):
+        from utils.bot_insight import maybe_bot_insight_reply
+
+        reply = maybe_bot_insight_reply("can you deploy yourself?")
+        assert reply is not None
+        assert "additive feature request" in reply
+        assert "!deploy" in reply
+
     def test_gather_code_change_context_selects_matching_files(self, tmp_path):
         (tmp_path / "cogs").mkdir()
         (tmp_path / "cogs" / "utility.py").write_text("async def cat(ctx):\n    pass\n", encoding="utf-8")
