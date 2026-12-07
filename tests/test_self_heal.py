@@ -157,9 +157,12 @@ class TestSelfHealerHelpers:
 
     def test_is_code_change_request_matches_edits_not_questions(self):
         assert is_code_change_request("can you write something into your code and deploy it?")
+        assert is_code_change_request("create a test command and deploy")
+        assert is_code_change_request("add a !hello command")
         assert is_code_change_request("add a new command to your bot")
         assert is_code_change_request("edit cogs/utility.py to say hi")
         assert not is_code_change_request("how does your code work?")
+        assert not is_code_change_request("how does a test command work?")
         assert not is_code_change_request("can you write a funny poem?")
 
     def test_bot_insight_explains_self_deploy_capability(self):

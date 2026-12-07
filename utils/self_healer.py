@@ -23,7 +23,7 @@ CODE_CHANGE_ACTION_PATTERN = re.compile(
     re.IGNORECASE,
 )
 CODE_CHANGE_TARGET_PATTERN = re.compile(
-    r"\b(?:your\s+code|the\s+code|your\s+repo|your\s+bot|a\s+(?:new\s+)?command|cogs/\S+|utils/\S+|config\.py|tinki-bot\.py)\b",
+    r"\b(?:your\s+code|the\s+code|your\s+repo|your\s+bot|(?:a|an)\s+(?:[a-z0-9_!-]+\s+){0,3}commands?|cogs/\S+|utils/\S+|config\.py|tinki-bot\.py)\b",
     re.IGNORECASE,
 )
 CODE_QUESTION_PREFIX_PATTERN = re.compile(
