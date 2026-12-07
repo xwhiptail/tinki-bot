@@ -565,20 +565,20 @@ async def test_generated_troubleshooting_reply_is_short_and_one_question(convers
     message, _, _ = conversation
     cog = AI(SimpleNamespace(cogs={}, commands=[], user=SimpleNamespace(id=9)))
 
-    def completion(text):
-        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=text))]), ""
+    def response(text):
+        return SimpleNamespace(output_text=text), ""
 
-    cog._create_openai_chat_completion = AsyncMock(side_effect=[
-        completion("What is your CPU? What is your GPU? What is your PSU?"),
-        completion("Does sound keep playing after the black screen?"),
+    cog._create_openai_response = AsyncMock(side_effect=[
+        response("What is your CPU? What is your GPU? What is your PSU?"),
+        response("Does sound keep playing after the black screen?"),
     ])
     reply = await cog._generate_grounded_reply(
         "Black screen", "troubleshooting", "", {"facts": [], "topics": [], "preferences": []},
         [], [], "Recent reports: PC crashes",
     )
     assert reply == "Does sound keep playing after the black screen?"
-    assert cog._create_openai_chat_completion.await_count == 2
-    system = cog._create_openai_chat_completion.await_args.kwargs["messages"][0]["content"]
+    assert cog._create_openai_response.await_count == 2
+    system = cog._create_openai_response.await_args.kwargs["instructions"]
     assert "ONE focused question" in system
     assert "Do not dump a list" in system
 

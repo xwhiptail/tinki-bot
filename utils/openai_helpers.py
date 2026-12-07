@@ -16,22 +16,50 @@ def _model_prefers_max_completion_tokens(model: str) -> bool:
     return model_name.startswith(("gpt-5", "gpt-6", "o1", "o3", "o4"))
 
 
+def _gpt6_default_reasoning_effort(model: str) -> str:
+    model_name = str(model or "").lower()
+    if model_name.startswith(("gpt-6.1-sol", "gpt-6.2", "gpt-6-astra")):
+        return "low"
+    return "none"
+
+
+def _strip_reasoning_sampling_kwargs(normalized: dict) -> None:
+    for parameter in ("temperature", "top_p", "top_logprobs", "logprobs"):
+        normalized.pop(parameter, None)
+
+
 def _normalize_chat_completion_kwargs(kwargs):
     normalized = dict(kwargs)
     model = str(normalized.get("model") or "").lower()
     if model.startswith("gpt-6"):
-        # Keep quick chat non-reasoning; Sol 6.1 and Astra require at least low.
-        default_effort = "low" if model.startswith(("gpt-6.1-sol", "gpt-6-astra")) else "none"
-        effort = normalized.setdefault("reasoning_effort", default_effort)
+        # Keep quick chat non-reasoning; Sol 6.1, 6.2, and Astra require at least low.
+        effort = normalized.setdefault("reasoning_effort", _gpt6_default_reasoning_effort(model))
         if effort != "none":
-            for parameter in ("temperature", "top_p", "top_logprobs", "logprobs"):
-                normalized.pop(parameter, None)
+            _strip_reasoning_sampling_kwargs(normalized)
     if (
         "max_tokens" in normalized
         and "max_completion_tokens" not in normalized
         and _model_prefers_max_completion_tokens(normalized.get("model"))
     ):
         normalized["max_completion_tokens"] = normalized.pop("max_tokens")
+    return normalized
+
+
+def _normalize_response_kwargs(kwargs):
+    normalized = dict(kwargs)
+    model = str(normalized.get("model") or "").lower()
+    if model.startswith("gpt-6"):
+        reasoning = normalized.get("reasoning")
+        if reasoning is None:
+            effort = _gpt6_default_reasoning_effort(model)
+            normalized["reasoning"] = {"effort": effort}
+        else:
+            normalized["reasoning"] = dict(reasoning)
+            effort = normalized["reasoning"].setdefault("effort", _gpt6_default_reasoning_effort(model))
+        if effort != "none":
+            _strip_reasoning_sampling_kwargs(normalized)
+    if "max_tokens" in normalized and "max_output_tokens" not in normalized:
+        normalized["max_output_tokens"] = normalized.pop("max_tokens")
     return normalized
 
 
@@ -52,6 +80,13 @@ async def create_chat_completion(client: OpenAI, **kwargs):
     return await run_blocking(
         client.chat.completions.create,
         **_normalize_chat_completion_kwargs(kwargs),
+    )
+
+
+async def create_response(client: OpenAI, **kwargs):
+    return await run_blocking(
+        client.responses.create,
+        **_normalize_response_kwargs(kwargs),
     )
 
 

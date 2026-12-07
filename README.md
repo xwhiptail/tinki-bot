@@ -63,7 +63,7 @@ pip install -r requirements.txt
 - `DISCORD`
 - `GIPHY`
 - `OPENAI_API_KEY`
-- `OPENAI_MODEL` optional, defaults to `gpt-6.1-sol` for involved questions and images
+- `OPENAI_MODEL` optional, defaults to `gpt-6.2-sol` for involved questions and images
 - `OPENAI_FAST_MODEL` optional, defaults to `gpt-6-luna` for routine mention replies
 - `AWS_COST_REGION` optional, defaults to `us-east-1` for Cost Explorer queries
 - `USER_WHIPTAIL_ID` optional, preferred trusted user ID for host-level admin commands like `!restart` and `!deploy`
@@ -353,7 +353,7 @@ Live runtime data on EC2 is stored in:
 
 Tinki responds only when directly addressed with an actual `@Tinki-bot` ping in the message text. Plain-text `Tinki`/`Tinki-bot` references and generic chatter like `the bot is dead` or `she ain't working` stay silent unless the message also directly pings Tinki. When pinged, simple named bot-status chatter like `@Tinki-bot Tinki is dead/alive/dumb` gets a short deterministic self-status reply before OpenAI. She also responds directly to linked Discord messages when the message text includes an actual Tinki ping before an accessible message link in the current server. Link previews that mention Tinki do not count as speaking to her. She has a bubbly, nice cutesy gnome personality (like an Uma Musume horse girl, without being a horse girl) and posts kawaii Japanese ASCII (kaomoji), powered by OpenAI, with explicit expertise in World of Warcraft and Final Fantasy XIV/FFXIV. Math questions and letter-count questions are answered deterministically first, then wrapped with GPT flavor.
 Direct hush requests like `@Tinki-bot be quiet` stay silent instead of being treated as alive/up status chatter.
-AI prompts include the current America/New_York and UTC date/time. Fresh/current/recent questions about gaming or world events, including common game aliases like `RoR2`, trigger a short cached web lookup, source snippets are ranked with official game sources preferred when available, and clear source-backed direct answers are validated before Tinki replies so stale model memory cannot override the lookup. Feed requests use at most four connections and an eight-second overall budget; a failed source does not discard results from other sources. Released/live questions are treated separately from announced/upcoming/next-news questions. When Tinki is addressed, regular public web links are fetched for compact page title/description context, and image attachments are passed to the vision-capable model for direct inspection. Link fetching checks resolved IP addresses before connecting, rejects private destinations at every redirect, and caps each link lookup at six seconds including redirects.
+AI prompts include the current America/New_York and UTC date/time, and direct-pinged replies enable OpenAI's hosted `web_search` tool via the Responses API so Tinki can look up live information when needed. Fresh/current/recent questions about gaming or world events, including common game aliases like `RoR2`, also trigger a short cached web lookup, source snippets are ranked with official game sources preferred when available, and clear source-backed direct answers are validated before Tinki replies so stale model memory cannot override the lookup. Feed requests use at most four connections and an eight-second overall budget; a failed source does not discard results from other sources. Released/live questions are treated separately from announced/upcoming/next-news questions. When Tinki is addressed, regular public web links are fetched for compact page title/description context, and image attachments are passed to the vision-capable model for direct inspection. Link fetching checks resolved IP addresses before connecting, rejects private destinations at every redirect, and caps each link lookup at six seconds including redirects.
 
 Addressed computer-troubleshooting questions automatically gather symptoms and prior attempts
 from the invoking channel, a matching person's channel, and the main chat
@@ -365,7 +365,7 @@ up to 1,500 messages each in the main/person channel (200 elsewhere), one year,
 16 short excerpts, and 30 seconds. Older attempted checks and results get reserved
 space so repeated recent crash reports cannot bury them. Replies to earlier
 troubleshooting questions include the quoted question when it is in the scan.
-Tinki uses GPT-6.1 Sol to reason from those symptoms and link the source messages.
+Tinki uses GPT-6.2 Sol to reason from those symptoms and link the source messages.
 She checks reported prior attempts/results before suggesting another step and
 avoids repeating a failed check unless there is a specific reason to retest it.
 Suggestions alone are not treated as completed steps. A capped or timed-out

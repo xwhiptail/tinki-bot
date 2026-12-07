@@ -267,23 +267,18 @@ class TestAIListeners:
         message = make_message("<@99> i could take you so simmer down")
         message.guild = SimpleNamespace(id=111)
         message.mentions = [cog.bot.user]
-        completion = SimpleNamespace(
-            choices=[
-                SimpleNamespace(
-                    message=SimpleNamespace(
-                        content="because you're bullying a scrappy little loot goblin"
-                    )
-                )
-            ]
+        response = SimpleNamespace(
+            output_text="because you're bullying a scrappy little loot goblin"
         )
 
         with patch.object(
             cog,
-            "_create_openai_chat_completion",
-            new=AsyncMock(return_value=(completion, None)),
-        ):
+            "_create_openai_response",
+            new=AsyncMock(return_value=(response, None)),
+        ) as openai_mock:
             await cog.on_message(message)
 
+        assert openai_mock.await_args.kwargs["tools"] == [{"type": "web_search"}]
         message.channel.send.assert_awaited_once_with(
             "<@123> because you're bullying a scrappy little loot gnome"
         )
@@ -619,21 +614,20 @@ class TestAIListeners:
                 filename="image.png",
             )
         ]
-        completion = SimpleNamespace(
-            choices=[SimpleNamespace(message=SimpleNamespace(content="that image has tiny wrench energy"))]
-        )
+        response = SimpleNamespace(output_text="that image has tiny wrench energy")
 
         with patch.object(cog, "_current_awareness_context", new=AsyncMock(return_value="")):
-            with patch.object(cog, "_create_openai_chat_completion", new=AsyncMock(return_value=(completion, None))) as openai_mock:
+            with patch.object(cog, "_create_openai_response", new=AsyncMock(return_value=(response, None))) as openai_mock:
                 await cog.on_message(message)
 
         openai_mock.assert_awaited_once()
-        user_message = openai_mock.await_args.kwargs["messages"][1]
+        assert openai_mock.await_args.kwargs["tools"] == [{"type": "web_search"}]
+        user_message = openai_mock.await_args.kwargs["input"][0]
         assert isinstance(user_message["content"], list)
-        assert user_message["content"][0]["type"] == "text"
+        assert user_message["content"][0]["type"] == "input_text"
         assert user_message["content"][1] == {
-            "type": "image_url",
-            "image_url": {"url": "https://cdn.discordapp.com/attachments/1/2/image.png"},
+            "type": "input_image",
+            "image_url": "https://cdn.discordapp.com/attachments/1/2/image.png",
         }
         message.channel.send.assert_awaited_once_with("<@123> that image has tiny wrench energy")
 
@@ -834,8 +828,9 @@ class TestAIListeners:
         message.guild = SimpleNamespace(id=111)
         message.mentions = [cog.bot.user]
 
-        with patch("cogs.ai.create_chat_completion", new=AsyncMock(side_effect=RuntimeError("quota"))):
-            await cog.on_message(message)
+        with patch("cogs.ai.get_openai_client", return_value=MagicMock()):
+            with patch("cogs.ai.create_response", new=AsyncMock(side_effect=RuntimeError("quota"))):
+                await cog.on_message(message)
 
         message.channel.send.assert_awaited_once_with(
             "<@123> My OpenAI brain is rate-limited right now. "
@@ -851,7 +846,7 @@ class TestAIListeners:
 
         with patch("cogs.ai.get_openai_client", return_value=MagicMock()):
             with patch(
-                "cogs.ai.create_chat_completion",
+                "cogs.ai.create_response",
                 new=AsyncMock(side_effect=RuntimeError("429 insufficient_quota: check billing details")),
             ):
                 await cog.on_message(message)

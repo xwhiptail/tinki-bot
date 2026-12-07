@@ -11,7 +11,7 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s:%(levelname)s:%(mess
 
 TOKEN = os.getenv('DISCORD')
 GIPHY_API_KEY = os.getenv('GIPHY')
-OPENAI_MODEL = os.getenv('OPENAI_MODEL', 'gpt-6.1-sol')
+OPENAI_MODEL = os.getenv('OPENAI_MODEL', 'gpt-6.2-sol')
 OPENAI_FAST_MODEL = os.getenv('OPENAI_FAST_MODEL', 'gpt-6-luna')
 AWS_COST_REGION = os.getenv('AWS_COST_REGION', 'us-east-1')
 # Muse notes mailbox (local JSON API on the bot host). The token is secret: never log it.

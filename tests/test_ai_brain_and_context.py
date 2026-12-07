@@ -643,14 +643,8 @@ class TestCurrentAwareness:
 
     async def test_generate_grounded_reply_falls_back_to_source_hint_after_stale_current_draft(self):
         cog = make_ai_cog()
-        stale_completion = SimpleNamespace(
-            choices=[
-                SimpleNamespace(
-                    message=SimpleNamespace(
-                        content="The civ just added to AoE4 was the Ottomans, in the Anniversary Update."
-                    )
-                )
-            ]
+        stale_response = SimpleNamespace(
+            output_text="The civ just added to AoE4 was the Ottomans, in the Anniversary Update."
         )
         current_context = (
             "Current date/time:\n"
@@ -663,9 +657,9 @@ class TestCurrentAwareness:
 
         with patch.object(
             cog,
-            "_create_openai_chat_completion",
-            new=AsyncMock(return_value=(stale_completion, None)),
-        ) as completion_mock:
+            "_create_openai_response",
+            new=AsyncMock(return_value=(stale_response, None)),
+        ) as response_mock:
             reply = await cog._generate_grounded_reply(
                 "what civ was just added to aoe4?",
                 "question_answer",
@@ -678,18 +672,12 @@ class TestCurrentAwareness:
 
         assert "Jin Dynasty" in reply
         assert "Ottomans" not in reply
-        assert completion_mock.await_count == 2
+        assert response_mock.await_count == 2
 
     async def test_generate_grounded_reply_falls_back_to_resident_evil_source_hint(self):
         cog = make_ai_cog()
-        stale_completion = SimpleNamespace(
-            choices=[
-                SimpleNamespace(
-                    message=SimpleNamespace(
-                        content="If you mean released rather than announced, the newest fully out mainline entry is still Resident Evil 4 Remake (2023)."
-                    )
-                )
-            ]
+        stale_response = SimpleNamespace(
+            output_text="If you mean released rather than announced, the newest fully out mainline entry is still Resident Evil 4 Remake (2023)."
         )
         current_context = (
             "Current date/time:\n"
@@ -704,8 +692,8 @@ class TestCurrentAwareness:
 
         with patch.object(
             cog,
-            "_create_openai_chat_completion",
-            new=AsyncMock(return_value=(stale_completion, None)),
+            "_create_openai_response",
+            new=AsyncMock(return_value=(stale_response, None)),
         ):
             reply = await cog._generate_grounded_reply(
                 "what's the most recent resident evil game",

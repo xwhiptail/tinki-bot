@@ -8,6 +8,7 @@ from utils.openai_helpers import (
     _normalize_chat_completion_kwargs,
     create_async_chat_completion,
     create_chat_completion,
+    create_response,
     gpt_wrap_fact,
 )
 
@@ -15,6 +16,8 @@ from utils.openai_helpers import (
 @pytest.mark.parametrize("model,effort", [
     ("gpt-6-luna", "none"),
     ("gpt-6.1-sol", "low"),
+    ("gpt-6.2-sol", "low"),
+    ("gpt-6.2-astra", "low"),
 ])
 async def test_sync_model_calls_preserve_content_and_normalize_parameters(model, effort):
     completion = SimpleNamespace(choices=[])
@@ -30,6 +33,34 @@ async def test_sync_model_calls_preserve_content_and_normalize_parameters(model,
     assert sent["model"] == model
     assert sent["reasoning_effort"] == effort
     assert sent["max_completion_tokens"] == 40
+    assert "max_tokens" not in sent
+    assert ("temperature" in sent) == (effort == "none")
+
+
+@pytest.mark.parametrize("model,effort", [
+    ("gpt-6-luna", "none"),
+    ("gpt-6.2-sol", "low"),
+    ("gpt-6.2-astra", "low"),
+])
+async def test_response_calls_normalize_reasoning_and_preserve_web_search_tool(model, effort):
+    response = SimpleNamespace(output_text="hello")
+    client = MagicMock()
+    client.responses.create.return_value = response
+    result = await create_response(
+        client,
+        model=model,
+        instructions="system",
+        input="latest news?",
+        tools=[{"type": "web_search"}],
+        max_tokens=120,
+        temperature=1.0,
+    )
+    assert result is response
+    sent = client.responses.create.call_args.kwargs
+    assert sent["model"] == model
+    assert sent["reasoning"] == {"effort": effort}
+    assert sent["tools"] == [{"type": "web_search"}]
+    assert sent["max_output_tokens"] == 120
     assert "max_tokens" not in sent
     assert ("temperature" in sent) == (effort == "none")
 

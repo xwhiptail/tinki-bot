@@ -30,7 +30,7 @@ from utils.calculator import maybe_calculate_reply
 from utils.current_awareness import build_current_awareness_context, build_current_time_context
 from utils.letter_counter import maybe_count_letter_reply
 from utils.link_context import build_link_context
-from utils.openai_helpers import create_chat_completion, get_openai_client, gpt_wrap_fact
+from utils.openai_helpers import create_chat_completion, create_response, get_openai_client, gpt_wrap_fact
 from utils.redacted_files import cameo_annotations, clean_cameo_name, render_redacted_files
 from utils.troubleshooting_context import needs_troubleshooting_context, validate_troubleshooting_reply
 from utils.atomic_json import write_json_atomic
@@ -466,6 +466,14 @@ class AI(TroubleshootingMixin, commands.Cog):
             logger.warning("OpenAI chat completion failed: %s: %s", type(exc).__name__, exc)
             return None, self._openai_failure_reply(exc)
 
+    async def _create_openai_response(self, **kwargs):
+        try:
+            client = get_openai_client()
+            return await create_response(client, **kwargs), None
+        except Exception as exc:
+            logger.warning("OpenAI response failed: %s: %s", type(exc).__name__, exc)
+            return None, self._openai_failure_reply(exc)
+
     async def _execute_natural_command(self, message, command_spec) -> bool:
         command_name = command_spec["command"]
         args = command_spec.get("args")
@@ -623,28 +631,30 @@ class AI(TroubleshootingMixin, commands.Cog):
             "- Answer in 1-3 short sentences.\n"
             "- If repo or command context is provided, only use that factual context.\n"
             "- If live source context is provided, use it for current events and mention the source/date when useful.\n"
+            "- Use web_search when current or live information is needed and the provided context does not already cover it.\n"
             "- If linked page context is provided, use it for the linked page instead of guessing from the URL.\n"
             "- If images are provided, inspect them directly and describe only what is visible.\n"
             "- If a user's correction conflicts with grounded context or earlier receipts, do not fold to it.\n"
             "- If the context is insufficient, say so briefly instead of guessing.\n"
         )
-        user_content = user_prompt
+        response_input = user_prompt
         if image_urls:
-            user_content = [{"type": "text", "text": user_prompt}]
-            user_content.extend(
-                {"type": "image_url", "image_url": {"url": image_url}}
-                for image_url in image_urls
-            )
-        completion, failure_reply = await self._create_openai_chat_completion(
+            response_input = [
+                {
+                    "role": "user",
+                    "content": [{"type": "input_text", "text": user_prompt}]
+                    + [{"type": "input_image", "image_url": image_url} for image_url in image_urls],
+                }
+            ]
+        response, failure_reply = await self._create_openai_response(
             model=model,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_content},
-            ],
+            instructions=system_prompt,
+            input=response_input,
+            tools=[{"type": "web_search"}],
         )
-        if not completion:
+        if not response:
             return failure_reply or OPENAI_UNAVAILABLE_REPLY
-        reply = completion.choices[0].message.content.strip() if completion.choices else ""
+        reply = (getattr(response, "output_text", "") or "").strip()
         valid, reason = validate_grounded_reply(
             reply,
             [command.name for command in self.bot.commands],
@@ -658,24 +668,20 @@ class AI(TroubleshootingMixin, commands.Cog):
             return self._sanitize_identity_drift(reply)
 
         if repo_context or current_context:
-            correction, failure_reply = await self._create_openai_chat_completion(
+            correction, failure_reply = await self._create_openai_response(
                 model=OPENAI_MODEL,
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {
-                        "role": "user",
-                        "content": (
-                            user_prompt +
-                            f"\nPrevious draft failed validation: {reason}.\n"
-                            "Rewrite it so it only uses grounded repo facts, known commands, "
-                            "and live source snippets/direct answers."
-                        ),
-                    },
-                ],
+                instructions=system_prompt,
+                input=(
+                    user_prompt +
+                    f"\nPrevious draft failed validation: {reason}.\n"
+                    "Rewrite it so it only uses grounded repo facts, known commands, "
+                    "and live source snippets/direct answers."
+                ),
+                tools=[{"type": "web_search"}],
             )
             if not correction:
                 return failure_reply or OPENAI_UNAVAILABLE_REPLY
-            corrected = correction.choices[0].message.content.strip() if correction.choices else ""
+            corrected = (getattr(correction, "output_text", "") or "").strip()
             valid, _ = validate_grounded_reply(
                 corrected,
                 [command.name for command in self.bot.commands],
