@@ -224,7 +224,8 @@ class TestSelfHealCog:
         tb = f'  File "{target}", line 1, in cmd\nZeroDivisionError: division by zero\n'
         with patch("cogs.self_heal.get_openai_client", return_value=MagicMock()), \
              patch("cogs.self_heal.create_response", new=AsyncMock(return_value=SimpleNamespace(output_text=proposal_json))), \
-             patch("cogs.self_heal.stage_and_test_fix", new=AsyncMock(return_value=StageTestResult(True, "712 passed"))):
+             patch("cogs.self_heal.stage_and_test_fix", new=AsyncMock(return_value=StageTestResult(True, "712 passed"))), \
+             patch("cogs.self_heal.push_edits_to_github", new=AsyncMock(return_value=(False, "GITHUB_TOKEN not set"))):
             await cog._attempt_self_heal("!boom", "ZeroDivisionError", tb, "sig1")
 
         assert target.read_text(encoding="utf-8") == "return 0\n"

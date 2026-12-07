@@ -14,6 +14,8 @@ import tempfile
 
 _TEST_DATA_DIR = tempfile.mkdtemp(prefix="tinki-test-data-")
 os.environ["TINKI_DATA_DIR"] = _TEST_DATA_DIR
+os.environ.pop("GITHUB_TOKEN", None)
+os.environ.pop("GH_TOKEN", None)
 atexit.register(shutil.rmtree, _TEST_DATA_DIR, ignore_errors=True)
 
 import sys
