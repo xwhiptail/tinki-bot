@@ -41,4 +41,5 @@
 
 ## Self-Healing (`cogs/self_heal.py`, `utils/self_healer.py`)
 - Unhandled command and event exceptions trigger rate-limited AI diagnosis, staged `pytest` verification in a temp copy, backup of edited files, and automatic service restart with a startup crash-loop rollback guard.
+- Direct-pinged code-change requests (like `@Tinki-bot write ... into your code`) also run through the same staged `pytest` + backup + auto-restart pipeline.
 - `!selfhealstatus` and `!rollbackfix` let whiptail inspect or roll back an auto-applied fix.

@@ -185,5 +185,5 @@ keeps two reminders for the same user/time independent across delivery failure, 
 | `!github` | `test_github_command_sends_repo_url` |
 | `!changelog` | `test_changelog_command_uses_entries`, `test_changelog_command_handles_empty_results` |
 | `!commands` | `test_commands_dm_mentions_current_reminder_and_retired_commands`, `test_commands_handles_dm_forbidden` |
-| `!selfhealstatus`, `!rollbackfix`, auto self-heal | `tests/test_self_heal.py` (`TestSelfHealerHelpers`, `TestSelfHealCog`) |
+| `!selfhealstatus`, `!rollbackfix`, auto self-heal, `@Tinki-bot` code-change requests | `tests/test_self_heal.py` (`TestSelfHealerHelpers`, `TestSelfHealCog`) |
 | retired server placeholders | `test_retired_server_commands_send_removed_message` |

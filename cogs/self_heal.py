@@ -27,6 +27,7 @@ from utils.openai_helpers import create_response, get_openai_client
 from utils.self_healer import (
     backup_and_apply_fix,
     extract_traceback_context,
+    gather_code_change_context,
     parse_fix_payload,
     restore_backup,
     stage_and_test_fix,
@@ -156,6 +157,52 @@ class SelfHeal(commands.Cog):
         raw = (getattr(response, "output_text", "") or "").strip()
         return parse_fix_payload(raw, self.repo_root)
 
+    async def _stage_apply_and_restart(self, label: str, proposal, reply_channel=None) -> bool:
+        stage_result = await stage_and_test_fix(self.repo_root, proposal.edits)
+        if not stage_result.passed:
+            msg = (
+                f"⚠️ Proposed change for {label} failed staged pytest (`{stage_result.summary}`). "
+                f"Live code untouched.\nSummary: {proposal.diagnosis}"
+            )
+            if reply_channel is not None and getattr(reply_channel, "name", None) != CHANNEL_BOT_TEST:
+                try:
+                    await reply_channel.send(msg[:1900])
+                except Exception:
+                    pass
+            await self._notify_bot_test(msg)
+            return False
+
+        backup_path = await asyncio.to_thread(
+            backup_and_apply_fix,
+            self.repo_root,
+            self.backup_root,
+            proposal.edits,
+        )
+        edited_files = ", ".join(sorted({edit.path for edit in proposal.edits}))
+        self._state.update({
+            "pending_verify": True,
+            "consecutive_failures": 0,
+            "applied_at": time.time(),
+            "backup_path": str(backup_path),
+            "last_fix_summary": f"{proposal.diagnosis} ({edited_files}; {stage_result.summary})",
+        })
+        self._save_state()
+
+        notice = (
+            f"🔧 Verified ({stage_result.summary}) for {label}:\n"
+            f"Summary: {proposal.diagnosis}\n"
+            f"Files: `{edited_files}`\n"
+            "Restarting service to deploy... (>w<)"
+        )
+        if reply_channel is not None and getattr(reply_channel, "name", None) != CHANNEL_BOT_TEST:
+            try:
+                await reply_channel.send(notice[:1900])
+            except Exception:
+                pass
+        await self._notify_bot_test(notice)
+        self._request_service_restart()
+        return True
+
     async def _attempt_self_heal(self, source: str, exc_name: str, tb_text: str, signature: str) -> None:
         async with self._heal_lock:
             code_context = extract_traceback_context(tb_text, self.repo_root)
@@ -168,40 +215,72 @@ class SelfHeal(commands.Cog):
                 return
             if proposal is None:
                 return
+            self._state["last_signature"] = signature
+            await self._stage_apply_and_restart(f"`{source}` (`{exc_name}`)", proposal)
 
-            stage_result = await stage_and_test_fix(self.repo_root, proposal.edits)
-            if not stage_result.passed:
-                await self._notify_bot_test(
-                    f"⚠️ Self-heal proposed a fix for `{source}` (`{exc_name}`), "
-                    f"but staged pytest failed (`{stage_result.summary}`). Live code untouched.\n"
-                    f"Diagnosis: {proposal.diagnosis}"
+    async def _propose_code_change(self, request_text: str, code_context: str):
+        prompt = (
+            f"A Discord user asked Tinki to make this code change:\n{request_text}\n\n"
+            f"Relevant source files:\n{code_context}\n\n"
+            "Return ONLY valid JSON with this exact schema:\n"
+            '{"diagnosis": "1-2 sentence summary of the change", "can_fix": true/false, '
+            '"edits": [{"path": "relative/path.py", "search": "exact existing text", "replace": "new text"}]}\n'
+            "Rules:\n"
+            "- Make the smallest, cleanest change that fulfills the request.\n"
+            "- Every `search` string must match an exact unique snippet in the file.\n"
+            "- If you add a new !command, remember tests/test_command_smoke.py checks all registered commands: "
+            "either keep existing smoke coverage happy or update tests/tinki_test_support.py if needed.\n"
+            "- Never touch secrets, env files, data files, or self_heal files."
+        )
+        client = get_openai_client()
+        response = await create_response(
+            client,
+            model=OPENAI_MODEL,
+            instructions="You are a careful senior Python engineer implementing a requested feature in Tinki-bot.",
+            input=prompt,
+        )
+        raw = (getattr(response, "output_text", "") or "").strip()
+        return parse_fix_payload(raw, self.repo_root)
+
+    async def handle_code_change_request(self, message, request_text: str) -> None:
+        """Handle an addressed Discord request to edit Tinki's code, stage-test it, and deploy."""
+        if not self.enabled or self._state.get("auto_deploy_disabled"):
+            await message.channel.send(
+                f"{message.author.mention} Self-deploy is currently paused (`!selfhealstatus` / `!rollbackfix`)."
+            )
+            return
+        if self._heal_lock.locked():
+            await message.channel.send(
+                f"{message.author.mention} I'm already working on a code change right now—try again in a moment! (>w<)"
+            )
+            return
+        now = time.monotonic()
+        while self._attempt_timestamps and (now - self._attempt_timestamps[0]) > 3600:
+            self._attempt_timestamps.popleft()
+        if len(self._attempt_timestamps) >= SELF_HEAL_MAX_PER_HOUR:
+            await message.channel.send(
+                f"{message.author.mention} Rate limit reached ({SELF_HEAL_MAX_PER_HOUR} self-deploys/hour). Try again later!"
+            )
+            return
+
+        self._attempt_timestamps.append(now)
+        await message.channel.send(
+            f"{message.author.mention} Ooh, on it! Checking my files, writing the change, and running staged tests first~ (>w<)"
+        )
+        async with self._heal_lock:
+            code_context = gather_code_change_context(request_text, self.repo_root)
+            try:
+                proposal = await self._propose_code_change(request_text, code_context)
+            except Exception as exc:
+                log.warning("Code change OpenAI proposal failed: %s: %s", type(exc).__name__, exc)
+                await message.channel.send(f"{message.author.mention} OpenAI failed while planning that change.")
+                return
+            if proposal is None:
+                await message.channel.send(
+                    f"{message.author.mention} I couldn't turn that into a clean, safe patch—try naming the file or exact behavior you want!"
                 )
                 return
-
-            backup_path = await asyncio.to_thread(
-                backup_and_apply_fix,
-                self.repo_root,
-                self.backup_root,
-                proposal.edits,
-            )
-            edited_files = ", ".join(sorted({edit.path for edit in proposal.edits}))
-            self._state.update({
-                "pending_verify": True,
-                "consecutive_failures": 0,
-                "applied_at": time.time(),
-                "backup_path": str(backup_path),
-                "last_signature": signature,
-                "last_fix_summary": f"{proposal.diagnosis} ({edited_files}; {stage_result.summary})",
-            })
-            self._save_state()
-
-            await self._notify_bot_test(
-                f"🔧 Self-heal verified ({stage_result.summary}) for `{source}` (`{exc_name}`):\n"
-                f"Diagnosis: {proposal.diagnosis}\n"
-                f"Files: `{edited_files}`\n"
-                "Restarting service to deploy..."
-            )
-            self._request_service_restart()
+            await self._stage_apply_and_restart(f"@{message.author.display_name}'s request", proposal, reply_channel=message.channel)
 
     @commands.command(name="selfhealstatus")
     async def self_heal_status(self, ctx):

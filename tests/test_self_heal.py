@@ -15,7 +15,9 @@ from utils.self_healer import (
     StageTestResult,
     backup_and_apply_fix,
     extract_traceback_context,
+    gather_code_change_context,
     is_allowed_patch_path,
+    is_code_change_request,
     parse_fix_payload,
     restore_backup,
     traceback_signature,
@@ -105,6 +107,21 @@ class TestSelfHealerHelpers:
         sig2 = traceback_signature(tb, tmp_path)
         assert sig1 == sig2 and len(sig1) == 16
 
+    def test_is_code_change_request_matches_edits_not_questions(self):
+        assert is_code_change_request("can you write something into your code and deploy it?")
+        assert is_code_change_request("add a new command to your bot")
+        assert is_code_change_request("edit cogs/utility.py to say hi")
+        assert not is_code_change_request("how does your code work?")
+        assert not is_code_change_request("can you write a funny poem?")
+
+    def test_gather_code_change_context_selects_matching_files(self, tmp_path):
+        (tmp_path / "cogs").mkdir()
+        (tmp_path / "cogs" / "utility.py").write_text("async def cat(ctx):\n    pass\n", encoding="utf-8")
+        (tmp_path / "cogs" / "self_heal.py").write_text("secret = 1\n", encoding="utf-8")
+        ctx = gather_code_change_context("update cat in cogs/utility.py", tmp_path)
+        assert "cogs/utility.py" in ctx
+        assert "cogs/self_heal.py" not in ctx
+
 
 class TestSelfHealCog:
     async def test_attempt_self_heal_aborts_when_staged_pytest_fails(self, tmp_path):
@@ -129,7 +146,7 @@ class TestSelfHealCog:
 
         assert target.read_text(encoding="utf-8") == "return 1 / 0\n"
         cog._request_service_restart.assert_not_called()
-        assert "staged pytest failed" in bot_test.send.await_args.args[0]
+        assert "failed staged pytest" in bot_test.send.await_args.args[0]
 
     async def test_attempt_self_heal_applies_fix_and_restarts_when_staged_pytest_passes(self, tmp_path):
         cog = make_self_heal_cog(tmp_path)
@@ -154,7 +171,7 @@ class TestSelfHealCog:
         assert target.read_text(encoding="utf-8") == "return 0\n"
         assert cog._state["pending_verify"] is True
         cog._request_service_restart.assert_called_once()
-        assert "Self-heal verified (712 passed)" in bot_test.send.await_args.args[0]
+        assert "Verified (712 passed)" in bot_test.send.await_args.args[0]
 
     async def test_cog_load_rolls_back_on_repeated_startup_crash(self, tmp_path):
         cog = make_self_heal_cog(tmp_path)
@@ -199,3 +216,31 @@ class TestSelfHealCog:
         ctx.author.name = "someone"
         await cog.self_heal_status.callback(cog, ctx)
         ctx.send.assert_awaited_once_with("Only whiptail can check self-heal status.")
+
+    async def test_handle_code_change_request_stages_applies_and_restarts(self, tmp_path):
+        cog = make_self_heal_cog(tmp_path)
+        (cog.repo_root / "cogs").mkdir()
+        target = cog.repo_root / "cogs" / "utility.py"
+        target.write_text("GREETING = 'hi'\n", encoding="utf-8")
+        channel = SimpleNamespace(name="general", send=AsyncMock())
+        bot_test = SimpleNamespace(name=config.CHANNEL_BOT_TEST, send=AsyncMock())
+        cog.bot.get_all_channels.return_value = [bot_test]
+        cog._request_service_restart = MagicMock()
+        message = SimpleNamespace(
+            author=SimpleNamespace(mention="<@123>", display_name="Whippy"),
+            channel=channel,
+        )
+        proposal_json = json.dumps({
+            "diagnosis": "Updated greeting to kawaii",
+            "can_fix": True,
+            "edits": [{"path": "cogs/utility.py", "search": "GREETING = 'hi'", "replace": "GREETING = 'hiya (>w<)'"}],
+        })
+
+        with patch("cogs.self_heal.get_openai_client", return_value=MagicMock()), \
+             patch("cogs.self_heal.create_response", new=AsyncMock(return_value=SimpleNamespace(output_text=proposal_json))), \
+             patch("cogs.self_heal.stage_and_test_fix", new=AsyncMock(return_value=StageTestResult(True, "723 passed"))):
+            await cog.handle_code_change_request(message, "write hiya in your code")
+
+        assert target.read_text(encoding="utf-8") == "GREETING = 'hiya (>w<)'\n"
+        cog._request_service_restart.assert_called_once()
+        assert any("Verified (723 passed)" in c.args[0] for c in channel.send.await_args_list)

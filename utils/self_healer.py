@@ -15,6 +15,18 @@ import tempfile
 from typing import Iterable, List, Optional
 
 TRACEBACK_FILE_PATTERN = re.compile(r'File "([^"]+)", line (\d+)')
+CODE_CHANGE_ACTION_PATTERN = re.compile(
+    r"\b(?:write|add|put|edit|modify|update|change|implement|create|remove|delete|fix)\b",
+    re.IGNORECASE,
+)
+CODE_CHANGE_TARGET_PATTERN = re.compile(
+    r"\b(?:your\s+code|the\s+code|your\s+repo|your\s+bot|a\s+(?:new\s+)?command|cogs/\S+|utils/\S+|config\.py|tinki-bot\.py)\b",
+    re.IGNORECASE,
+)
+CODE_QUESTION_PREFIX_PATTERN = re.compile(
+    r"^\s*(?:how\s+does|how\s+do|what\s+does|explain|why\s+does|can\s+you\s+explain)\b",
+    re.IGNORECASE,
+)
 PROTECTED_SELF_HEAL_FILES = frozenset({
     "cogs/self_heal.py",
     "utils/self_healer.py",
@@ -52,6 +64,53 @@ class StageTestResult:
 
 def normalize_rel_path(rel_path: str) -> str:
     return str(rel_path or "").strip().replace("\\", "/").lstrip("./")
+
+
+def is_code_change_request(text: str) -> bool:
+    """Return True when a pinged message explicitly asks Tinki to edit/add to her own code."""
+    cleaned = " ".join((text or "").strip().split())
+    if not cleaned or CODE_QUESTION_PREFIX_PATTERN.match(cleaned):
+        return False
+    return bool(CODE_CHANGE_ACTION_PATTERN.search(cleaned) and CODE_CHANGE_TARGET_PATTERN.search(cleaned))
+
+
+def gather_code_change_context(request_text: str, repo_root: Path, max_files: int = 3, max_lines: int = 160) -> str:
+    """Select the most relevant editable Python files in repo_root for a code-change prompt."""
+    tokens = {tok for tok in re.findall(r"[a-z0-9_]{3,}", (request_text or "").lower())}
+    candidates: List[Path] = []
+    for fixed in ("tinki-bot.py", "config.py"):
+        p = repo_root / fixed
+        if p.is_file():
+            candidates.append(p)
+    for folder in ("cogs", "utils"):
+        folder_path = repo_root / folder
+        if folder_path.is_dir():
+            candidates.extend(sorted(folder_path.glob("*.py")))
+
+    scored: List[tuple[int, str, Path]] = []
+    for path in candidates:
+        rel = path.relative_to(repo_root).as_posix()
+        if rel in PROTECTED_SELF_HEAL_FILES:
+            continue
+        try:
+            content = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        lowered_content = content.lower()
+        lowered_rel = rel.lower()
+        score = sum(3 for tok in tokens if tok in lowered_rel) + sum(1 for tok in tokens if tok in lowered_content)
+        if rel == "cogs/utility.py":
+            score += 1  # Good default home for general new !commands.
+        scored.append((score, rel, path))
+
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    chosen = scored[:max_files]
+    sections: List[str] = []
+    for _, rel, path in chosen:
+        lines = path.read_text(encoding="utf-8").splitlines()[:max_lines]
+        numbered = [f"{idx + 1}: {line}" for idx, line in enumerate(lines)]
+        sections.append(f"### {rel}\n" + "\n".join(numbered))
+    return "\n\n".join(sections)
 
 
 def is_allowed_patch_path(rel_path: str, repo_root: Path) -> bool:

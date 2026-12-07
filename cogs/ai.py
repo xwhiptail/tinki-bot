@@ -33,6 +33,7 @@ from utils.link_context import build_link_context
 from utils.openai_helpers import create_chat_completion, create_response, get_openai_client, gpt_wrap_fact
 from utils.redacted_files import cameo_annotations, clean_cameo_name, render_redacted_files
 from utils.troubleshooting_context import needs_troubleshooting_context, validate_troubleshooting_reply
+from utils.self_healer import is_code_change_request
 from utils.atomic_json import write_json_atomic
 from cogs.ai_troubleshooting import TroubleshootingMixin
 
@@ -1001,6 +1002,10 @@ class AI(TroubleshootingMixin, commands.Cog):
         if troubleshooting_session is not None:
             async with message.channel.typing():
                 await self._handle_troubleshooting(message, text, persona_description, troubleshooting_session)
+            return
+        self_heal = self.bot.cogs.get('SelfHeal')
+        if self_heal is not None and is_code_change_request(text):
+            await self_heal.handle_code_change_request(message, text)
             return
         history_request = self._history_request(text)
         historian = self.bot.cogs.get('Historian')
