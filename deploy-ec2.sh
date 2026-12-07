@@ -85,6 +85,7 @@ RELEASE_PATHS=(
   "tests"
   "scripts"
   "media"
+  "docs/internals.md"
 )
 
 DEPLOYED_COMMIT="$(remote_ssh "cat $(printf '%q' "$REMOTE_REPO_DIR/.deploy-commit") 2>/dev/null" || true)"

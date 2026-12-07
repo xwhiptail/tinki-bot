@@ -50,7 +50,8 @@ $releasePaths = @(
     "cogs",
     "tests",
     "scripts",
-    "media"
+    "media",
+    "docs/internals.md"
 )
 
 $deployedCommitRaw = Invoke-RemoteBash -Config $config -CaptureOutput -Script "cat $($config.RemoteRepoDir)/.deploy-commit 2>/dev/null || true"
