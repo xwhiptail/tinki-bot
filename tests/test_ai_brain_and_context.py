@@ -901,3 +901,14 @@ class TestOpenAIHelpers:
         sent_kwargs = fake_client.chat.completions.create.call_args.kwargs
         assert sent_kwargs["max_completion_tokens"] == 42
         assert "max_tokens" not in sent_kwargs
+
+    def test_load_repo_documents_includes_internals_for_emote_and_gif_caching(self):
+        from pathlib import Path
+        from utils.ai_brain import load_repo_documents, retrieve_repo_context
+
+        docs = load_repo_documents(Path(__file__).resolve().parent.parent)
+        assert "docs/internals.md" in docs
+        emote_chunks = "\n".join(retrieve_repo_context("how does emote vault caching work?", docs))
+        gif_chunks = "\n".join(retrieve_repo_context("how does frequent gif cache and topgifs work?", docs))
+        assert "emote_vault.json" in emote_chunks
+        assert "gif_cache.json" in gif_chunks

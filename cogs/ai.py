@@ -4,7 +4,7 @@ import json
 import logging
 import random
 import re
-from collections import deque
+from collections import OrderedDict, deque
 from pathlib import Path
 from typing import List, Set
 
@@ -233,6 +233,7 @@ class AI(TroubleshootingMixin, commands.Cog):
         self._ai_task_started = False
         self._troubleshooting_slots = asyncio.Semaphore(2)
         self._troubleshooting_sessions = {}
+        self._response_ids_by_message = OrderedDict()
         self.memory_file = Path(AI_MEMORY_FILE)
         self.ai_memory = self._load_ai_memory()
         self.repo_documents = load_repo_documents(Path(__file__).resolve().parent.parent)
@@ -458,6 +459,15 @@ class AI(TroubleshootingMixin, commands.Cog):
             return True
         return bool(self._image_urls_from_message(message))
 
+    def _track_response_id(self, sent_message, response_id: str, max_ids: int = 500) -> None:
+        message_id = getattr(sent_message, "id", None)
+        if message_id is None or not isinstance(response_id, str) or not response_id:
+            return
+        self._response_ids_by_message[message_id] = response_id
+        self._response_ids_by_message.move_to_end(message_id)
+        while len(self._response_ids_by_message) > max_ids:
+            self._response_ids_by_message.popitem(last=False)
+
     async def _create_openai_chat_completion(self, **kwargs):
         try:
             client = get_openai_client()
@@ -610,6 +620,8 @@ class AI(TroubleshootingMixin, commands.Cog):
         repo_context: List[str],
         current_context: str,
         image_urls: List[str] = None,
+        previous_response_id: str = None,
+        response_meta: dict = None,
     ) -> str:
         image_urls = image_urls or []
         model = OPENAI_MODEL if image_urls else self._select_reply_model(intent, text, repo_context, history_context)
@@ -646,12 +658,18 @@ class AI(TroubleshootingMixin, commands.Cog):
                     + [{"type": "input_image", "image_url": image_url} for image_url in image_urls],
                 }
             ]
-        response, failure_reply = await self._create_openai_response(
+        response_kwargs = dict(
             model=model,
             instructions=system_prompt,
             input=response_input,
             tools=[{"type": "web_search"}],
         )
+        if previous_response_id:
+            response_kwargs["previous_response_id"] = previous_response_id
+        response, failure_reply = await self._create_openai_response(**response_kwargs)
+        if not response and previous_response_id:
+            response_kwargs.pop("previous_response_id", None)
+            response, failure_reply = await self._create_openai_response(**response_kwargs)
         if not response:
             return failure_reply or OPENAI_UNAVAILABLE_REPLY
         reply = (getattr(response, "output_text", "") or "").strip()
@@ -665,6 +683,9 @@ class AI(TroubleshootingMixin, commands.Cog):
         if valid and intent == "troubleshooting":
             valid, reason = validate_troubleshooting_reply(reply)
         if valid:
+            response_id = getattr(response, "id", None)
+            if response_meta is not None and isinstance(response_id, str) and response_id:
+                response_meta["id"] = response_id
             return self._sanitize_identity_drift(reply)
 
         if repo_context or current_context:
@@ -692,6 +713,9 @@ class AI(TroubleshootingMixin, commands.Cog):
             if valid and intent == "troubleshooting":
                 valid, _ = validate_troubleshooting_reply(corrected)
             if valid:
+                correction_id = getattr(correction, "id", None)
+                if response_meta is not None and isinstance(correction_id, str) and correction_id:
+                    response_meta["id"] = correction_id
                 return self._sanitize_identity_drift(corrected)
 
         return self._sanitize_identity_drift(
@@ -948,7 +972,15 @@ class AI(TroubleshootingMixin, commands.Cog):
             )
         return True
 
-    async def _handle_mention(self, message, text: str, *, reply_context: str = "", troubleshooting_session=None):
+    async def _handle_mention(
+        self,
+        message,
+        text: str,
+        *,
+        reply_context: str = "",
+        troubleshooting_session=None,
+        previous_response_id: str = None,
+    ):
         personas_cog, persona_key, persona_description = self._persona_state()
         user_id = str(message.author.id)
         guild_id = str(message.guild.id) if message.guild else "dm"
@@ -1106,6 +1138,7 @@ class AI(TroubleshootingMixin, commands.Cog):
             )
         current_context = "\n\n".join(context_parts)
 
+        response_meta = {}
         reply = await self._generate_grounded_reply(
             text,
             intent,
@@ -1115,8 +1148,11 @@ class AI(TroubleshootingMixin, commands.Cog):
             repo_context,
             current_context,
             image_urls=image_urls,
+            previous_response_id=previous_response_id,
+            response_meta=response_meta,
         )
-        await self._send_reply_chunks(message.channel, f'{message.author.mention} ', reply)
+        sent_message = await self._send_reply_chunks(message.channel, f'{message.author.mention} ', reply)
+        self._track_response_id(sent_message, response_meta.get("id"))
 
         self._update_conversation_history(personas_cog, user_id, persona_key, text, reply)
         self.ai_memory = update_memory_state(self.ai_memory, user_id, guild_id, text)
@@ -1193,10 +1229,15 @@ class AI(TroubleshootingMixin, commands.Cog):
                 text = "Please respond to the attached image."
             text = text[:1000]  # hard cap — prevents novel-pasting from blowing up token budget
             try:
+                previous_response_id = None
+                if replied_to is not None:
+                    previous_response_id = self._response_ids_by_message.get(getattr(replied_to, "id", None))
+                mention_kwargs = {}
                 if replied_to and replied_to.content:
-                    await self._handle_mention(message, text, reply_context=replied_to.content[:2000])
-                else:
-                    await self._handle_mention(message, text)
+                    mention_kwargs["reply_context"] = replied_to.content[:2000]
+                if previous_response_id:
+                    mention_kwargs["previous_response_id"] = previous_response_id
+                await self._handle_mention(message, text, **mention_kwargs)
             except Exception:
                 logger.exception("AI message handling failed")
                 await message.channel.send(f'{message.author.mention} Sorry, something went wrong on my side.')

@@ -1,0 +1,281 @@
+"""Staged AI self-healing helpers with strict path, test, and rollback guards."""
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sys
+import tempfile
+from typing import Iterable, List, Optional
+
+TRACEBACK_FILE_PATTERN = re.compile(r'File "([^"]+)", line (\d+)')
+PROTECTED_SELF_HEAL_FILES = frozenset({
+    "cogs/self_heal.py",
+    "utils/self_healer.py",
+    "tests/test_self_heal.py",
+})
+STAGE_IGNORE_NAMES = frozenset({
+    ".git",
+    ".venv",
+    "venv",
+    "data",
+    "__pycache__",
+    ".pytest_cache",
+})
+
+
+@dataclass(frozen=True)
+class PatchEdit:
+    path: str
+    search: str
+    replace: str
+
+
+@dataclass(frozen=True)
+class FixProposal:
+    diagnosis: str
+    edits: List[PatchEdit]
+
+
+@dataclass(frozen=True)
+class StageTestResult:
+    passed: bool
+    summary: str
+    output_tail: str = ""
+
+
+def normalize_rel_path(rel_path: str) -> str:
+    return str(rel_path or "").strip().replace("\\", "/").lstrip("./")
+
+
+def is_allowed_patch_path(rel_path: str, repo_root: Path) -> bool:
+    """Allow edits only to bot Python modules/tests, never self-heal or secrets."""
+    norm = normalize_rel_path(rel_path)
+    if not norm or norm.startswith("/") or ".." in Path(norm).parts:
+        return False
+    if norm in PROTECTED_SELF_HEAL_FILES:
+        return False
+    if norm not in {"tinki-bot.py", "config.py"} and not (
+        norm.startswith(("cogs/", "utils/", "tests/")) and norm.endswith(".py")
+    ):
+        return False
+    candidate = (repo_root / norm).resolve()
+    try:
+        candidate.relative_to(repo_root.resolve())
+    except ValueError:
+        return False
+    return candidate.is_file()
+
+
+def traceback_signature(tb_text: str, repo_root: Path) -> str:
+    """Return a short stable hash for the exception type and last repo frame."""
+    lines = [line.strip() for line in (tb_text or "").splitlines() if line.strip()]
+    exc_line = lines[-1] if lines else "unknown"
+    repo_resolved = repo_root.resolve()
+    last_frame = ""
+    for match in TRACEBACK_FILE_PATTERN.finditer(tb_text or ""):
+        file_path, line_no = match.group(1), match.group(2)
+        try:
+            rel = Path(file_path).resolve().relative_to(repo_resolved).as_posix()
+        except ValueError:
+            continue
+        last_frame = f"{rel}:{line_no}"
+    raw = f"{exc_line}|{last_frame}"
+    return hashlib.sha256(raw.encode("utf-8", errors="replace")).hexdigest()[:16]
+
+
+def extract_traceback_context(tb_text: str, repo_root: Path, radius: int = 30) -> str:
+    """Collect numbered source snippets for repo frames mentioned in tb_text."""
+    repo_resolved = repo_root.resolve()
+    seen: set[str] = set()
+    sections: List[str] = []
+    for match in TRACEBACK_FILE_PATTERN.finditer(tb_text or ""):
+        file_path, line_str = match.group(1), match.group(2)
+        try:
+            resolved = Path(file_path).resolve()
+            rel = resolved.relative_to(repo_resolved).as_posix()
+        except ValueError:
+            continue
+        if rel in seen or not resolved.is_file():
+            continue
+        seen.add(rel)
+        try:
+            all_lines = resolved.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            continue
+        center = max(1, int(line_str))
+        start = max(1, center - radius)
+        end = min(len(all_lines), center + radius)
+        numbered = [f"{idx}: {all_lines[idx - 1]}" for idx in range(start, end + 1)]
+        sections.append(f"### {rel} (lines {start}-{end})\n" + "\n".join(numbered))
+        if len(sections) >= 4:
+            break
+    return "\n\n".join(sections)
+
+
+def parse_fix_payload(raw_text: str, repo_root: Path) -> Optional[FixProposal]:
+    """Parse and validate a JSON fix proposal against repo_root."""
+    text = (raw_text or "").strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.DOTALL).strip()
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(data, dict) or not data.get("can_fix"):
+        return None
+    diagnosis = str(data.get("diagnosis") or "").strip()
+    raw_edits = data.get("edits")
+    if not diagnosis or not isinstance(raw_edits, list) or not raw_edits or len(raw_edits) > 6:
+        return None
+
+    edits: List[PatchEdit] = []
+    for item in raw_edits:
+        if not isinstance(item, dict):
+            return None
+        norm_path = normalize_rel_path(str(item.get("path") or ""))
+        search = item.get("search")
+        replace = item.get("replace")
+        if (
+            not is_allowed_patch_path(norm_path, repo_root)
+            or not isinstance(search, str)
+            or not search
+            or not isinstance(replace, str)
+        ):
+            return None
+        target_text = (repo_root / norm_path).read_text(encoding="utf-8")
+        if target_text.count(search) != 1:
+            return None
+        edits.append(PatchEdit(path=norm_path, search=search, replace=replace))
+    return FixProposal(diagnosis=diagnosis[:400], edits=edits)
+
+
+def apply_edits_to_tree(root: Path, edits: Iterable[PatchEdit]) -> List[Path]:
+    """Apply validated search/replace edits to files under root."""
+    modified: List[Path] = []
+    for edit in edits:
+        target = root / edit.path
+        content = target.read_text(encoding="utf-8")
+        if content.count(edit.search) != 1:
+            raise ValueError(f"Edit target not unique in {edit.path}")
+        updated = content.replace(edit.search, edit.replace, 1)
+        fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", dir=str(target.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(updated)
+            os.chmod(tmp_name, target.stat().st_mode & 0o777)
+            os.replace(tmp_name, target)
+        except Exception:
+            if os.path.exists(tmp_name):
+                os.unlink(tmp_name)
+            raise
+        modified.append(target)
+    return modified
+
+
+def _copy_stage_tree(repo_root: Path, stage_root: Path) -> None:
+    def _ignore(_dir: str, names: List[str]) -> set[str]:
+        return {name for name in names if name in STAGE_IGNORE_NAMES}
+
+    shutil.copytree(repo_root, stage_root, ignore=_ignore, dirs_exist_ok=True)
+
+
+async def stage_and_test_fix(
+    repo_root: Path,
+    edits: List[PatchEdit],
+    timeout_seconds: int = 120,
+) -> StageTestResult:
+    """Copy repo to a temp directory, apply edits, and run pytest -q."""
+    with tempfile.TemporaryDirectory(prefix="tinki-selfheal-") as tmp_dir:
+        tmp_path = Path(tmp_dir)
+        stage_repo = tmp_path / "repo"
+        stage_data = tmp_path / "data"
+        stage_data.mkdir(parents=True, exist_ok=True)
+        await asyncio.to_thread(_copy_stage_tree, repo_root, stage_repo)
+        await asyncio.to_thread(apply_edits_to_tree, stage_repo, edits)
+
+        env = os.environ.copy()
+        env["TINKI_DATA_DIR"] = str(stage_data)
+        env["PYTHONUNBUFFERED"] = "1"
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                sys.executable,
+                "-m",
+                "pytest",
+                "-q",
+                cwd=str(stage_repo),
+                env=env,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout_seconds)
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.wait()
+            return StageTestResult(False, f"staged pytest timed out after {timeout_seconds}s")
+        except Exception as exc:
+            return StageTestResult(False, f"unable to run staged pytest: {type(exc).__name__}: {exc}")
+
+        out_text = stdout.decode("utf-8", errors="replace").strip()
+        err_text = stderr.decode("utf-8", errors="replace").strip()
+        lines = [line for line in (out_text.splitlines() + err_text.splitlines()) if line.strip()]
+        tail = "\n".join(lines[-25:])
+        summary = lines[-1] if lines else f"exit code {proc.returncode}"
+        return StageTestResult(proc.returncode == 0, summary[:200], tail)
+
+
+def backup_and_apply_fix(
+    repo_root: Path,
+    backup_root: Path,
+    edits: List[PatchEdit],
+    max_backups: int = 5,
+) -> Path:
+    """Back up edited live files under backup_root/<timestamp>, apply edits, and prune old backups."""
+    backup_root.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
+    backup_path = backup_root / stamp
+    backup_path.mkdir(parents=True, exist_ok=True)
+
+    seen: set[str] = set()
+    for edit in edits:
+        if edit.path in seen:
+            continue
+        seen.add(edit.path)
+        src = repo_root / edit.path
+        dst = backup_path / edit.path
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+
+    apply_edits_to_tree(repo_root, edits)
+
+    backups = sorted(
+        (entry for entry in backup_root.iterdir() if entry.is_dir()),
+        key=lambda p: p.name,
+        reverse=True,
+    )
+    for stale in backups[max_backups:]:
+        shutil.rmtree(stale, ignore_errors=True)
+    return backup_path
+
+
+def restore_backup(repo_root: Path, backup_path: Path) -> List[str]:
+    """Restore backed-up files from backup_path into repo_root."""
+    if not backup_path.is_dir():
+        return []
+    restored: List[str] = []
+    for item in backup_path.rglob("*"):
+        if not item.is_file():
+            continue
+        rel = item.relative_to(backup_path).as_posix()
+        if not is_allowed_patch_path(rel, repo_root):
+            continue
+        target = repo_root / rel
+        shutil.copy2(item, target)
+        restored.append(rel)
+    return restored

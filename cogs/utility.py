@@ -337,6 +337,7 @@ class Utility(commands.Cog):
 `!deploy` - pulls latest from GitHub and restarts (admin only)
 `!awscost` - shows AWS month-to-date and projected monthly cost (admin only)
 `!statusreport` - shows EC2/runtime status with a summary plus attachment (admin only)
+`!selfhealstatus` / `!rollbackfix` - check or roll back an automatic self-heal fix (admin only)
 
 **AI**
 `@Tinki-bot <message>` - get a reply from Tinki

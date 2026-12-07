@@ -60,6 +60,9 @@ GIF_CACHE_FILE       = str(DATA_DIR / 'gif_cache.json')
 GIF_CACHE_DIR        = DATA_DIR / 'gif_cache'
 MEDIA_BACKFILL_FILE  = str(DATA_DIR / 'media_backfill_state.json')
 MUSE_BRIDGE_FILE     = str(DATA_DIR / 'muse_bridge.json')
+SELF_HEAL_ENABLED    = os.getenv('SELF_HEAL_ENABLED', '1').strip().lower() not in ('0', 'false', 'no', 'off')
+SELF_HEAL_STATE_FILE = str(DATA_DIR / 'self_heal_state.json')
+SELF_HEAL_BACKUP_DIR = DATA_DIR / 'self_heal_backups'
 
 GREMLIN_SYSTEM_STYLE = (
     "You are Tinki, a cutesy gnome Hunter from Azeroth (World of Warcraft) who moonlights as a Discord bot. "

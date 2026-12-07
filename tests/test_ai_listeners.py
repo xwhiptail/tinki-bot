@@ -113,6 +113,35 @@ class TestAIListeners:
         handle.assert_not_awaited()
         message.channel.fetch_message.assert_not_awaited()
 
+    async def test_on_message_chains_previous_response_id_on_reply_and_retries_if_expired(self):
+        cog = make_ai_cog()
+        cog.bot.user = SimpleNamespace(id=99)
+        cog._response_ids_by_message[55] = "resp_prev_1"
+
+        message = make_message("<@99> tell me more")
+        message.reference = SimpleNamespace(message_id=55)
+        message.mentions = [cog.bot.user]
+        message.channel.fetch_message.return_value = SimpleNamespace(id=55, content="first reply")
+        sent_message = SimpleNamespace(id=77)
+        message.channel.send = AsyncMock(return_value=sent_message)
+
+        second_response = SimpleNamespace(id="resp_next_2", output_text="here is more!")
+        with patch.object(
+            cog,
+            "_create_openai_response",
+            new=AsyncMock(side_effect=[
+                (None, "expired"),
+                (second_response, None),
+            ]),
+        ) as response_mock:
+            await cog.on_message(message)
+
+        assert response_mock.await_count == 2
+        assert response_mock.await_args_list[0].kwargs["previous_response_id"] == "resp_prev_1"
+        assert "previous_response_id" not in response_mock.await_args_list[1].kwargs
+        assert cog._response_ids_by_message[77] == "resp_next_2"
+        message.channel.send.assert_awaited_once_with("<@123> here is more!")
+
     async def test_on_message_ignores_empty_mention_after_stripping(self):
         cog = make_ai_cog()
         cog.bot.user = SimpleNamespace(id=99)

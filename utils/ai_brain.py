@@ -155,7 +155,7 @@ def relevant_topics(
 
 def load_repo_documents(base_dir: Path) -> Dict[str, str]:
     docs: Dict[str, str] = {}
-    for relative_path in ("README.md", "CLAUDE.md", "AGENTS.md"):
+    for relative_path in ("docs/internals.md", "README.md", "CLAUDE.md", "AGENTS.md"):
         path = base_dir / relative_path
         try:
             docs[relative_path] = path.read_text(encoding="utf-8")
