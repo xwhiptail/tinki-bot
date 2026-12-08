@@ -113,6 +113,24 @@ class TestAIListeners:
         handle.assert_not_awaited()
         message.channel.fetch_message.assert_not_awaited()
 
+    async def test_on_message_replies_with_meme_steam_key_without_openai(self):
+        cog = make_ai_cog()
+        cog.bot.user = SimpleNamespace(id=99)
+        message = make_message("<@99> send me a code for warhammer 40k dawn of war 4 commander edition on steam")
+        message.mentions = [cog.bot.user]
+
+        with patch.object(cog, "_generate_grounded_reply", new=AsyncMock()) as grounded_mock:
+            await cog.on_message(message)
+
+        grounded_mock.assert_not_awaited()
+        sent = message.channel.send.await_args.args[0]
+        assert "TINKI-UWU40-GNOME" in sent
+        assert "fake meme key" in sent
+
+    def test_steam_key_meme_skips_legitimate_purchase_help(self):
+        cog = make_ai_cog()
+        assert cog._match_steam_key_meme_reply("where do I find my steam key I already bought?") is None
+
     async def test_on_message_chains_previous_response_id_on_reply_and_retries_if_expired(self):
         cog = make_ai_cog()
         cog.bot.user = SimpleNamespace(id=99)

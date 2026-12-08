@@ -764,6 +764,25 @@ class AI(TroubleshootingMixin, commands.Cog):
 
         return None
 
+    def _match_steam_key_meme_reply(self, text: str):
+        cleaned = (text or "").strip()
+        if not cleaned:
+            return None
+        if re.search(r"\b(?:already\s+bought|where\s+(?:do|can)\s+i\s+find|how\s+do\s+i\s+redeem|write\b.*\bcode)\b", cleaned, re.I):
+            return None
+        asks_steam_key = re.search(
+            r"\b(?:steam\s+(?:key|code)|game\s+(?:key|code))\b"
+            r"|\b(?:send|give|get|dm|drop|hook\s+me\s+up\s+with)\b.{0,45}\b(?:key|code)\b.{0,60}\bsteam\b",
+            cleaned,
+            re.I,
+        )
+        if not asks_steam_key:
+            return None
+        return (
+            "Special Gnome-Tier Steam Key Delivery!! (>w<) Here you go: `TINKI-UWU40-GNOME` — "
+            "fresh out of my glitter-stickered backpack! (100% fake meme key, Steam will just giggle at you~ (ﾉ◕ヮ◕)ﾉ*:･ﾟ✧)"
+        )
+
     def _match_redacted_files_parody_reply(self, message, text: str, reply_context: str = ""):
         # Keep sourced document questions on the normal grounded analysis path.
         if reply_context or getattr(message, "attachments", None) or re.search(r"https?://", text, re.I):
@@ -1023,6 +1042,10 @@ class AI(TroubleshootingMixin, commands.Cog):
         if redacted_files_reply:
             await self._send_redacted_files_parody(message, text, redacted_files_reply)
             # Fictional dossiers should not become remembered facts about members.
+            return
+        steam_key_reply = self._match_steam_key_meme_reply(text)
+        if steam_key_reply:
+            await self._send_reply_chunks(message.channel, f'{message.author.mention} ', steam_key_reply)
             return
         self_status_reply = self._match_tinki_self_status_reply(text)
         if self_status_reply:
