@@ -96,6 +96,13 @@ lives in `tests/test_ai_listeners.py`, and command registration/smoke coverage i
 | `#muse` -> mailbox (Whiptail only) | `test_inbound_owner_message_posts_and_is_not_echoed`, `test_inbound_failure_reacts_and_replies`, `test_inbound_too_long_is_rejected_before_post`, `test_inbound_ignores_non_bridge_messages` |
 | Labels, splitting, HTTP client, AI exclusion, startup line | `test_sender_labels`, `test_split_note_text_respects_embed_limit`, `test_build_note_embeds_long_note_has_part_footers`, `test_http_client_builds_urls_and_hides_token_in_errors`, `test_ai_cog_ignores_muse_channel`, `test_admin_startup_status_line_reports_muse_state` |
 
+## Studio Watchdog
+
+| Behavior | Direct tests |
+| --- | --- |
+| `!studiohealth`, JSON and streamed responses | `test_studiohealth_completes_mcp_handshake` |
+| Outages, recovery and persistence | `test_ollama_recovery_requires_known_status`, `test_tool_error_is_not_healthy_and_does_not_echo_server_text`, `test_corrupt_watchdog_state_falls_back_to_defaults` |
+
 ## Admin
 
 | Command | Direct tests |
