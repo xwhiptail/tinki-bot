@@ -4,6 +4,8 @@ Use this file as the shared resume point between Codex and Claude Code.
 
 ## Current State
 
+- YouTube approval cards no longer mention the reviewer. TikTok Inbox mentions remain enabled. Seven review tests passed. Next check the next live cards. No stash.
+
 - TikTok cards are edited on confirmed publication only. Existing cards are linked by their caption token and delivery receipt. UploadForMe deployed first. Seven review tests passed. No stash.
 
 - TikTok Inbox alerts poll separately every minute and persist delivery receipts in tiktok_inbox.json. First startup includes the previous hour. Deploy UploadForMe first. Six upload review tests passed. No stash.

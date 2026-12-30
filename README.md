@@ -595,4 +595,4 @@ For infrastructure cost control outside the bot runtime, use the repo maintenanc
 
 ## UploadForMe YouTube reviews
 
-Optional Gateway listener in cogs/upload_reviews.py. Tinki posts pending videos once per minute in the configured review channel. Use Preview video and Review and approve. Only the designated reviewer can submit. No new chat commands. See INSTALL.md for setup.
+Optional Gateway listener in cogs/upload_reviews.py. Tinki posts pending videos once per minute in the configured review channel. Only TikTok Inbox drafts mention the reviewer. YouTube cards appear without a ping. Use Preview video and Review and approve. Only the designated reviewer can submit. No new chat commands. See INSTALL.md for setup.

@@ -31,9 +31,9 @@ async def test_poll_once_across_restarts(cog):
     await cog.poll()
     assert not cog.reviewer
     channel.send.assert_awaited_once()
-    assert "<@123456789012345678>" in channel.send.call_args.args[0]
+    assert "<@" not in channel.send.call_args.args[0]
     allowed = channel.send.call_args.kwargs["allowed_mentions"].to_dict()
-    assert allowed["users"] == [123456789012345678]
+    assert not allowed.get("users")
     assert not allowed["parse"]
     assert channel.send.call_args.kwargs["view"].children[1].custom_id == "review." + KEY
 
