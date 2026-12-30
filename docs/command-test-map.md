@@ -187,4 +187,4 @@ keeps two reminders for the same user/time independent across delivery failure, 
 | `!commands` | `test_commands_dm_mentions_current_reminder_and_retired_commands`, `test_commands_handles_dm_forbidden` |
 | `!selfhealstatus`, `!rollbackfix`, auto self-heal, `@Tinki-bot` code-change requests | `tests/test_self_heal.py` (`TestSelfHealerHelpers`, `TestSelfHealCog`) |
 | retired server placeholders | `test_retired_server_commands_send_removed_message` |
-| UploadForMe reviewer mentions (@Tinki video statuses), Gateway buttons, editable public/no form defaults and completed review cards without YouTube pings, pending draft polling, TikTok Inbox mentions, caption buttons and completion edits | tests/test_upload_reviews.py |
+| UploadForMe on-demand video status, legacy YouTube button redirects, TikTok-only polling, Inbox mentions, caption buttons and completion edits | tests/test_upload_reviews.py |

@@ -4,6 +4,8 @@ Use this file as the shared resume point between Codex and Claude Code.
 
 ## Current State
 
+- TikTok-only automatic alerts. Old YouTube interactions redirect privately to UploadForMe. Six focused tests passed. Next check the next TikTok delivery. No stash.
+
 - YouTube approval cards no longer mention the reviewer. TikTok Inbox mentions remain enabled. Seven review tests passed. Next check the next live cards. No stash.
 
 - TikTok cards are edited on confirmed publication only. Existing cards are linked by their caption token and delivery receipt. UploadForMe deployed first. Seven review tests passed. No stash.

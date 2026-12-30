@@ -1,4 +1,4 @@
-"""Gateway relay for UploadForMe's individual YouTube reviews."""
+"""UploadForMe TikTok Inbox alerts and on-demand status lookup."""
 import hashlib
 import hmac
 import json
@@ -58,16 +58,13 @@ class UploadReviews(commands.Cog):
         self.bot = bot
         self.secret = os.getenv("TINKI_REVIEW_SECRET", "").encode()
         self.local_reviewer = os.getenv("DISCORD_REVIEWER_ID", "")
-        self.reviewer = ""
         self.receipts = config.DATA_DIR / "upload_reviews.json"
 
     async def cog_load(self):
         if len(self.secret) >= 32:
-            self.poll.start()
             self.poll_tiktok.start()
 
     def cog_unload(self):
-        self.poll.cancel()
         self.poll_tiktok.cancel()
 
     async def relay(self, **event):
@@ -81,37 +78,6 @@ class UploadReviews(commands.Cog):
             async with session.post(URL, data=raw, headers=headers, allow_redirects=False) as response:
                 response.raise_for_status()
                 return await response.json()
-
-    async def mark_done(self, card, key, when):
-        if not card or card.author.id != self.bot.user.id:
-            return False
-        if not any(getattr(button, "custom_id", None) == "review." + key
-                   for row in card.components for button in row.children):
-            return False
-        header = card.content.splitlines()[0]
-        if not header.endswith(when):
-            return False
-        await card.edit(content=f"\u2705 **Done** · Approved and scheduled\n{header}",
-                        view=None, allowed_mentions=discord.AllowedMentions.none())
-        return True
-
-    async def restore_completed_cards(self, channel):
-        # Pre-upgrade approvals verified against the scheduled YouTube media keys.
-        marker = self.receipts.with_name("verified_review_cards.json")
-        if not marker.exists():
-            return
-        verified = json.loads(marker.read_text())
-        count = 0
-        async for card in channel.history(limit=100):
-            for row in card.components:
-                for button in getattr(row, "children", []):
-                    action = getattr(button, "custom_id", None) or ""
-                    if action.startswith("review.") and ACTION.fullmatch(action):
-                        when = verified.get(action.split(".")[1])
-                        if when and await self.mark_done(card, action[7:], when):
-                            count += 1
-        marker.rename(marker.with_suffix(".done"))
-        logging.info("Updated %s verified YouTube review cards", count)
 
     async def sync_tiktok_cards(self, channel, state, completed, persist):
         cards = state.setdefault("cards", {})
@@ -215,105 +181,15 @@ class UploadReviews(commands.Cog):
         except Exception:
             logging.exception("UploadForMe TikTok Inbox poll failed")
 
-    @tasks.loop(minutes=1)
-    async def poll(self):
-        await self.bot.wait_until_ready()
-        try:
-            channel = self.bot.get_channel(CHANNEL)
-            if not channel or channel.guild.id != GUILD:
-                return
-            seen = set(json.loads(self.receipts.read_text())) if self.receipts.exists() else set()
-            active = set()
-            after = None
-            while True:
-                page = await self.relay(type="pending", after=after)
-                reviewer = page.get("reviewer", "")
-                if not re.fullmatch(r"[0-9]{17,20}", reviewer) or (
-                        self.local_reviewer and self.local_reviewer != reviewer):
-                    self.reviewer = ""
-                    logging.error("UploadForMe reviewer missing or mismatched")
-                    return
-                self.reviewer = reviewer
-                for draft in page["drafts"]:
-                    key = draft["key"]
-                    active.add(key)
-                    if key in seen:
-                        continue
-                    view = discord.ui.View(timeout=60)
-                    view.add_item(discord.ui.Button(label="Preview video",
-                        url="https://uploadforme.com/#review-draft=" + key.split(".")[0]))
-                    view.add_item(discord.ui.Button(label="Review and approve",
-                        style=discord.ButtonStyle.primary, custom_id="review." + key))
-                    await channel.send(
-                        f"YouTube channel {draft['channel']} • {draft['when']}\n"
-                        "Preview before approving. Submit the form to schedule this video only. "
-                        "Delivery may occur up to 26 hours later.",
-                        view=view, allowed_mentions=discord.AllowedMentions.none())
-                    seen.add(key)
-                    self.save(seen)
-                after = page["after"]
-                if not after:
-                    break
-            if seen != active:
-                self.save(active)
-            await self.restore_completed_cards(channel)
-        except Exception:
-            logging.exception("UploadForMe review poll failed")
-
-    def save(self, keys):
-        temp = self.receipts.with_suffix(".tmp")
-        temp.write_text(json.dumps(sorted(keys)))
-        temp.replace(self.receipts)
-
     @commands.Cog.listener()
     async def on_interaction(self, interaction):
-        if (interaction.guild_id != GUILD or interaction.channel_id != CHANNEL
-                or len(self.secret) < 32 or not self.reviewer.isdigit()):
+        # Old cards are still visible in channel history. Never relay approvals.
+        if interaction.guild_id != GUILD or interaction.channel_id != CHANNEL:
             return
-        data = interaction.data or {}
-        match = ACTION.fullmatch(data.get("custom_id", ""))
-        if not match:
-            return
-        submit = match[1] == "approve"
-        if interaction.type.value != (5 if submit else 3):
-            return
-        if str(interaction.user.id) != self.reviewer:
-            await interaction.response.send_message("Only the designated reviewer can approve.", ephemeral=True)
-            return
-        if submit:
-            await interaction.response.defer(ephemeral=True, thinking=True)
-        try:
-            import asyncio
-            result = await asyncio.wait_for(self.relay(type=interaction.type.value,
-                member={"user": {"id": str(interaction.user.id)}}, data=data), 12 if submit else 2.2)
-            payload = result["data"]
-            if result["type"] == 9 and not submit:
-                modal = discord.ui.Modal(title=payload["title"], custom_id=payload["custom_id"], timeout=600)
-                for field in payload["components"]:
-                    item = field["component"]
-                    modal.add_item(discord.ui.Label(text=field["label"], component=discord.ui.TextInput(
-                        custom_id=item["custom_id"], default={"privacy": "public", "kids": "no"}.get(item["custom_id"], item.get("value")),
-                        required=item["required"],
-                        max_length=item["max_length"], style=discord.TextStyle(item["style"]))))
-                await interaction.response.send_modal(modal)
-                return
-            message = payload["content"]
-        except Exception:
-            logging.exception("UploadForMe interaction failed")
-            message = "Review unavailable. Check Schedule & History before retrying."
-        if submit:
-            prefix = "Approved and scheduled for "
-            if message.startswith(prefix):
-                try:
-                    updated = await self.mark_done(interaction.message, data["custom_id"][8:],
-                                                   message[len(prefix):])
-                    if not updated:
-                        logging.warning("Could not match approved YouTube review card")
-                except Exception:
-                    logging.exception("Could not update approved YouTube review card")
-            await interaction.edit_original_response(content=message)
-        else:
-            await interaction.response.send_message(message, ephemeral=True)
+        action = (interaction.data or {}).get("custom_id", "")
+        if ACTION.fullmatch(action):
+            await interaction.response.send_message(
+                "YouTube reviews moved to <https://uploadforme.com/#queue>.", ephemeral=True)
 
 
 async def setup(bot):

@@ -1,7 +1,6 @@
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, Mock
 
-import discord
 import pytest
 
 from cogs.upload_reviews import UploadReviews, CHANNEL, GUILD
@@ -19,54 +18,29 @@ def cog(monkeypatch, tmp_path):
     return obj
 
 
-async def test_poll_once_across_restarts(cog):
-    channel = NS(guild=NS(id=GUILD), send=AsyncMock())
-    cog.bot.wait_until_ready = AsyncMock()
-    cog.bot.get_channel.return_value = channel
-    cog.relay.return_value = dict(reviewer="123456789012345678", drafts=[dict(key=KEY, channel="test", when="later")], after=None)
-    await cog.poll()
-    await cog.poll()
-    assert cog.reviewer == "123456789012345678"
-    cog.local_reviewer = "123456789012345679"
-    await cog.poll()
-    assert not cog.reviewer
-    channel.send.assert_awaited_once()
-    assert "<@" not in channel.send.call_args.args[0]
-    allowed = channel.send.call_args.kwargs["allowed_mentions"].to_dict()
-    assert not allowed.get("users")
-    assert not allowed["parse"]
-    assert channel.send.call_args.kwargs["view"].children[1].custom_id == "review." + KEY
+async def test_only_tiktok_poll_starts(cog, monkeypatch):
+    loop = Mock()
+    monkeypatch.setattr(cog, "poll_tiktok", loop)
+    await cog.cog_load()
+    loop.start.assert_called_once()
+    cog.cog_unload()
+    loop.cancel.assert_called_once()
+    cog.relay.assert_not_awaited()
 
 
-async def test_gateway_review(cog):
-    cog.reviewer = "123456789012345678"
-    i = NS(guild_id=GUILD, channel_id=0, user=NS(id=1), response=AsyncMock(),
-           type=discord.InteractionType.component, data=dict(custom_id="review." + KEY))
+@pytest.mark.parametrize("prefix", ["review", "approve"])
+async def test_old_cards_redirect_privately_without_approving(cog, prefix):
+    i = NS(guild_id=GUILD, channel_id=0, response=AsyncMock(),
+           data=dict(custom_id=prefix + "." + KEY))
     await cog.on_interaction(i)
-    i.response.send_message.assert_not_called()
+    i.response.send_message.assert_not_awaited()
     i.channel_id = CHANNEL
     await cog.on_interaction(i)
     i.response.send_message.assert_awaited_once()
-    cog.relay.assert_not_called()
-    i.user.id = 123456789012345678
-    cog.relay.return_value = dict(type=9, data=dict(title="Approve", custom_id="approve." + KEY,
-        components=[dict(label="Title", component=dict(custom_id="title", required=True,
-                        max_length=100, style=1, value="Example")),
-                    dict(label="Visibility", component=dict(custom_id="privacy", required=True,
-                        max_length=8, style=1, value="private")),
-                    dict(label="Made for kids?", component=dict(custom_id="kids", required=True,
-                        max_length=3, style=1))]))
-    await cog.on_interaction(i)
-    modal = i.response.send_modal.call_args.args[0]
-    fields = [row["component"] for row in modal.to_components()]
-    assert [field["value"] for field in fields] == ["Example", "public", "no"]
-    i.type = discord.InteractionType.modal_submit
-    i.data = dict(custom_id=modal.custom_id, components=[])
-    i.edit_original_response = AsyncMock()
-    cog.relay.return_value = dict(type=4, data=dict(content="Scheduled"))
-    await cog.on_interaction(i)
-    i.response.defer.assert_awaited_once()
-    i.edit_original_response.assert_awaited_once_with(content="Scheduled")
+    assert i.response.send_message.call_args.kwargs["ephemeral"]
+    assert "uploadforme.com/#queue" in i.response.send_message.call_args.args[0]
+    cog.relay.assert_not_awaited()
+
 
 async def test_status_mention(cog):
     from cogs.ai import AI
@@ -87,25 +61,6 @@ async def test_status_mention(cog):
     cog.relay.side_effect = RuntimeError()
     await AI.on_message(NS(bot=cog.bot), msg)
     assert "couldn't check" in msg.reply.call_args.args[0]
-
-@pytest.mark.parametrize("success", [True, False])
-async def test_approval_card(cog, success):
-    cog.reviewer = "123456789012345678"
-    when = "2026-12-30T17:00:00.000Z"
-    card = NS(author=cog.bot.user, content="YouTube channel test " + when + "\nPreview",
-              components=[NS(children=[NS(custom_id="review." + KEY)])], edit=AsyncMock())
-    i = NS(guild_id=GUILD, channel_id=CHANNEL, user=NS(id=int(cog.reviewer)), response=AsyncMock(),
-           type=discord.InteractionType.modal_submit, data=dict(custom_id="approve." + KEY),
-           message=card, edit_original_response=AsyncMock())
-    result = "Approved and scheduled for " + when if success else "Could not confirm approval."
-    cog.relay.return_value = dict(type=4, data=dict(content=result))
-    await cog.on_interaction(i)
-    i.edit_original_response.assert_awaited_once_with(content=result)
-    if success:
-        assert "Done" in card.edit.call_args.kwargs["content"]
-        assert card.edit.call_args.kwargs["view"] is None
-    else:
-        card.edit.assert_not_awaited()
 
 async def test_tiktok_inbox_once_across_restart(cog):
     import time
