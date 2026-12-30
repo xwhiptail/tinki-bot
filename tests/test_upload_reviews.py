@@ -112,6 +112,7 @@ async def test_tiktok_inbox_once_across_restart(cog):
     channel = NS(guild=NS(id=GUILD), send=AsyncMock())
     cog.bot.wait_until_ready = AsyncMock()
     cog.bot.get_channel.return_value = channel
+    channel.send.return_value = NS(id=101)
     item = dict(delivery="d"*43, started=int(time.time()*1000), title="Clip",
                 caption="Why?\n#shorts #InspectorFig", token="z"*80)
     cog.relay.return_value = dict(reviewer="123456789012345678",
@@ -132,3 +133,24 @@ async def test_tiktok_inbox_once_across_restart(cog):
     assert channel.send.await_count == 2
     assert len(channel.send.call_args.args[0]) < 2000
     assert channel.send.call_args.kwargs["view"].children[0].label == "Copy caption and hashtags"
+
+async def test_tiktok_card_completion_and_legacy_lookup(cog):
+    card = NS(author=cog.bot.user, id=902, edit=AsyncMock(),
+              content="<@123> **TikTok draft ready** · Airbag\nOpen your TikTok Inbox",
+              components=[NS(children=[NS(url="https://uploadforme.com/tiktok-caption/#receipt")])])
+    async def history(limit):
+        yield card
+    channel = NS(history=history, fetch_message=AsyncMock(return_value=card))
+    delivery = "d"*43
+    state = {"sent": {delivery: 10}}
+    cog.relay.return_value = {"delivery":delivery}
+    await cog.sync_tiktok_cards(channel, state, [], Mock())
+    assert state["cards"][delivery] == card.id
+    card.edit.assert_not_awaited()
+    await cog.sync_tiktok_cards(channel, state, [delivery], Mock())
+    await cog.sync_tiktok_cards(channel, state, [delivery], Mock())
+    card.edit.assert_awaited_once()
+    args = card.edit.call_args.kwargs
+    assert "**Done** · Posted on TikTok\nAirbag" in args["content"]
+    assert "<@" not in args["content"] and args["view"] is None
+    assert not args["allowed_mentions"].to_dict()["parse"]

@@ -113,6 +113,51 @@ class UploadReviews(commands.Cog):
         marker.rename(marker.with_suffix(".done"))
         logging.info("Updated %s verified YouTube review cards", count)
 
+    async def sync_tiktok_cards(self, channel, state, completed, persist):
+        cards = state.setdefault("cards", {})
+        missing = set(state["sent"]) - cards.keys()
+        prefix = "https://uploadforme.com/tiktok-caption/#"
+        marker = "**TikTok draft ready** · "
+        if missing:
+            async for card in channel.history(limit=100):
+                if card.author.id != self.bot.user.id or marker not in card.content:
+                    continue
+                for row in card.components:
+                    for button in getattr(row, "children", []):
+                        url = getattr(button, "url", "") or ""
+                        if not url.startswith(prefix):
+                            continue
+                        info = await self.relay(type="tiktok_receipt", token=url[len(prefix):])
+                        delivery = info.get("delivery")
+                        if delivery in missing:
+                            cards[delivery] = card.id
+                            missing.remove(delivery)
+                            persist()
+                            logging.info("Linked existing TikTok card %s", delivery[:10])
+                if not missing:
+                    break
+        for delivery in set(completed) & cards.keys():
+            if not cards[delivery]:
+                continue
+            try:
+                card = await channel.fetch_message(cards[delivery])
+                if card.author.id != self.bot.user.id:
+                    continue
+                if marker in card.content:
+                    title = card.content.split(marker, 1)[1].split("\n", 1)[0]
+                    await card.edit(content=f"\u2705 **Done** · Posted on TikTok\n{title}",
+                                    view=None, allowed_mentions=discord.AllowedMentions.none())
+                    logging.info("Completed TikTok card %s", delivery[:10])
+                elif "**Done** · Posted on TikTok" not in card.content:
+                    continue
+            except discord.NotFound:
+                pass
+            except discord.HTTPException:
+                logging.exception("Retrying TikTok card update next poll")
+                continue
+            cards[delivery] = None
+            persist()
+
     @tasks.loop(minutes=1)
     async def poll_tiktok(self):
         await self.bot.wait_until_ready()
@@ -157,13 +202,16 @@ class UploadReviews(commands.Cog):
                         text += block
                 else:
                     text += "\nNo caption was saved."
-                await channel.send(text, view=view if caption else None, suppress_embeds=True,
+                card = await channel.send(text, view=view if caption else None, suppress_embeds=True,
                     allowed_mentions=discord.AllowedMentions(users=[discord.Object(id=int(reviewer))],
                                                             roles=False, everyone=False, replied_user=False))
                 logging.info("TikTok Inbox alert sent for %s", delivery[:10])
+                state.setdefault("cards", {})[delivery] = card.id
                 state["sent"][delivery] = now
                 state["sent"] = {k: v for k, v in state["sent"].items() if now - v < 8 * 86400000}
+                state["cards"] = {k: v for k, v in state["cards"].items() if k in state["sent"]}
                 persist()
+            await self.sync_tiktok_cards(channel, state, page.get("completed", []), persist)
         except Exception:
             logging.exception("UploadForMe TikTok Inbox poll failed")
 
