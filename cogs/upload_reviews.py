@@ -156,7 +156,8 @@ class UploadReviews(commands.Cog):
                 for field in payload["components"]:
                     item = field["component"]
                     modal.add_item(discord.ui.Label(text=field["label"], component=discord.ui.TextInput(
-                        custom_id=item["custom_id"], default=item.get("value"), required=item["required"],
+                        custom_id=item["custom_id"], default={"privacy": "public", "kids": "no"}.get(item["custom_id"], item.get("value")),
+                        required=item["required"],
                         max_length=item["max_length"], style=discord.TextStyle(item["style"]))))
                 await interaction.response.send_modal(modal)
                 return

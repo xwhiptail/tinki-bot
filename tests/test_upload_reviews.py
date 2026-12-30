@@ -47,10 +47,15 @@ async def test_gateway_review(cog):
     i.user.id = 123456789012345678
     cog.relay.return_value = dict(type=9, data=dict(title="Approve", custom_id="approve." + KEY,
         components=[dict(label="Title", component=dict(custom_id="title", required=True,
-                        max_length=100, style=1, value="Example"))]))
+                        max_length=100, style=1, value="Example")),
+                    dict(label="Visibility", component=dict(custom_id="privacy", required=True,
+                        max_length=8, style=1, value="private")),
+                    dict(label="Made for kids?", component=dict(custom_id="kids", required=True,
+                        max_length=3, style=1))]))
     await cog.on_interaction(i)
     modal = i.response.send_modal.call_args.args[0]
-    assert modal.to_components()[0]["component"]["value"] == "Example"
+    fields = [row["component"] for row in modal.to_components()]
+    assert [field["value"] for field in fields] == ["Example", "public", "no"]
     i.type = discord.InteractionType.modal_submit
     i.data = dict(custom_id=modal.custom_id, components=[])
     i.edit_original_response = AsyncMock()

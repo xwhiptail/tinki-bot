@@ -4,6 +4,8 @@ Use this file as the shared resume point between Codex and Claude Code.
 
 ## Current State
 
+- Tinki review form defaults to public and no on open. Explicit submission and edited values are preserved. Verify via tests/test_upload_reviews.py and reopen a Discord form after deployment. No stash.
+
 - Reviewer mentions in the review channel fetch pending drafts directly. 92 focused tests passed. Full suite 717 passed, 15 skipped, DNS and bowling timeout tests failed. Live verification pending. No stash created.
 
 Older entries were trimmed on 2026-11-29; use `git log -p HANDOFF.md` for the full history (TINKILEAKS, troubleshooting sessions, GPT-6 model split, historian).
