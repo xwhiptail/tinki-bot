@@ -592,3 +592,7 @@ For infrastructure cost control outside the bot runtime, use the repo maintenanc
 - Normal repo flow is documented in `AGENTS.md`, `CLAUDE.md`, and `HANDOFF.md`: sync first, make the smallest focused change, run relevant tests, push, then deploy with `.\deploy-ec2.ps1` when you want the change live.
 - For Windows-to-EC2 operations, prefer the checked-in wrapper scripts in `scripts/` instead of inline `plink`/bash/python command strings.
 - For macOS/Linux-to-EC2 operations, prefer `./deploy-ec2.sh` and the shell wrappers in `scripts/` instead of ad hoc `ssh`/`scp` one-liners.
+
+## UploadForMe YouTube reviews
+
+Optional Gateway listener in cogs/upload_reviews.py. Tinki posts pending videos once per minute in the configured review channel. Use Preview video and Review and approve. Only the designated reviewer can submit. No new chat commands. See INSTALL.md for setup.

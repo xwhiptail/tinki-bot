@@ -1,0 +1,55 @@
+from types import SimpleNamespace as NS
+from unittest.mock import AsyncMock, Mock
+
+import discord
+import pytest
+
+from cogs.upload_reviews import UploadReviews, CHANNEL, GUILD
+
+KEY = "a" * 32 + "." + "b" * 43
+
+
+@pytest.fixture
+def cog(monkeypatch, tmp_path):
+    monkeypatch.setenv("TINKI_REVIEW_SECRET", "x" * 64)
+    monkeypatch.setenv("DISCORD_REVIEWER_ID", "123")
+    obj = UploadReviews(Mock())
+    obj.receipts = tmp_path / "seen.json"
+    obj.relay = AsyncMock()
+    return obj
+
+
+async def test_poll_once_across_restarts(cog):
+    channel = NS(guild=NS(id=GUILD), send=AsyncMock())
+    cog.bot.wait_until_ready = AsyncMock()
+    cog.bot.get_channel.return_value = channel
+    cog.relay.return_value = dict(drafts=[dict(key=KEY, channel="test", when="later")], after=None)
+    await cog.poll()
+    await cog.poll()
+    channel.send.assert_awaited_once()
+    assert channel.send.call_args.kwargs["view"].children[1].custom_id == "review." + KEY
+
+
+async def test_gateway_review(cog):
+    i = NS(guild_id=GUILD, channel_id=0, user=NS(id=1), response=AsyncMock(),
+           type=discord.InteractionType.component, data=dict(custom_id="review." + KEY))
+    await cog.on_interaction(i)
+    i.response.send_message.assert_not_called()
+    i.channel_id = CHANNEL
+    await cog.on_interaction(i)
+    i.response.send_message.assert_awaited_once()
+    cog.relay.assert_not_called()
+    i.user.id = 123
+    cog.relay.return_value = dict(type=9, data=dict(title="Approve", custom_id="approve." + KEY,
+        components=[dict(label="Title", component=dict(custom_id="title", required=True,
+                        max_length=100, style=1, value="Example"))]))
+    await cog.on_interaction(i)
+    modal = i.response.send_modal.call_args.args[0]
+    assert modal.to_components()[0]["component"]["value"] == "Example"
+    i.type = discord.InteractionType.modal_submit
+    i.data = dict(custom_id=modal.custom_id, components=[])
+    i.edit_original_response = AsyncMock()
+    cog.relay.return_value = dict(type=4, data=dict(content="Scheduled"))
+    await cog.on_interaction(i)
+    i.response.defer.assert_awaited_once()
+    i.edit_original_response.assert_awaited_once_with(content="Scheduled")

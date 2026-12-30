@@ -343,3 +343,9 @@ sudo mv data data.bad_$(date +%Y%m%d_%H%M%S)
 sudo tar -xzf /opt/apps/tinki-bot/backup/data_backup_YYYYMMDD_HHMMSS.tar.gz
 sudo systemctl restart tinki-bot
 ```
+
+## Optional UploadForMe reviews
+
+Keep Gateway delivery enabled by leaving the Discord Interactions Endpoint URL empty. Grant Tinki View Channel and Send Messages in channel 1587843990747611366 of guild 438182045236330506. Check membership before enabling because the channel sees schedules and YouTube channel IDs.
+
+Follow UploadForMe API-DRAFTS.md (Tinki-bot Gateway setup) for Pages configuration. In /etc/tinki-bot.env set DISCORD_REVIEWER_ID to the same numeric Discord user ID as Pages and TINKI_REVIEW_SECRET to the same dedicated 64-character random hex secret. Keep this approval credential private. The bot token stays on EC2. Deploy normally and restart the service after environment changes. Tinki polls every minute and remembers notices in DATA_DIR/upload_reviews.json. Removing the secret and restarting stops polling. Disable approvals on Pages separately.

@@ -1,0 +1,132 @@
+"""Gateway relay for UploadForMe's individual YouTube reviews."""
+import hashlib
+import hmac
+import json
+import logging
+import os
+import re
+import time
+
+import aiohttp
+import discord
+from discord.ext import commands, tasks
+
+import config
+
+GUILD = 438182045236330506
+CHANNEL = 1587843990747611366
+URL = "https://uploadforme.com/api/discord"
+ACTION = re.compile(r"(review|approve)\.[\w-]{32}\.[\w-]{43}")
+
+
+class UploadReviews(commands.Cog):
+    def __init__(self, bot):
+        self.bot = bot
+        self.secret = os.getenv("TINKI_REVIEW_SECRET", "").encode()
+        self.reviewer = os.getenv("DISCORD_REVIEWER_ID", "")
+        self.receipts = config.DATA_DIR / "upload_reviews.json"
+
+    async def cog_load(self):
+        if len(self.secret) >= 32 and self.reviewer.isdigit():
+            self.poll.start()
+
+    def cog_unload(self):
+        self.poll.cancel()
+
+    async def relay(self, **event):
+        raw = json.dumps(dict(event, guild_id=str(GUILD), channel_id=str(CHANNEL),
+                              application_id=str(self.bot.user.id))).encode()
+        stamp = str(int(time.time()))
+        mac = hmac.new(self.secret, stamp.encode() + b"." + raw, hashlib.sha256)
+        headers = {"X-Tinki-Time": stamp, "X-Tinki-Signature": mac.hexdigest(),
+                   "Content-Type": "application/json"}
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
+            async with session.post(URL, data=raw, headers=headers, allow_redirects=False) as response:
+                response.raise_for_status()
+                return await response.json()
+
+    @tasks.loop(minutes=1)
+    async def poll(self):
+        await self.bot.wait_until_ready()
+        try:
+            channel = self.bot.get_channel(CHANNEL)
+            if not channel or channel.guild.id != GUILD:
+                return
+            seen = set(json.loads(self.receipts.read_text())) if self.receipts.exists() else set()
+            active = set()
+            after = None
+            while True:
+                page = await self.relay(type="pending", after=after)
+                for draft in page["drafts"]:
+                    key = draft["key"]
+                    active.add(key)
+                    if key in seen:
+                        continue
+                    view = discord.ui.View(timeout=60)
+                    view.add_item(discord.ui.Button(label="Preview video",
+                        url="https://uploadforme.com/#review-draft=" + key.split(".")[0]))
+                    view.add_item(discord.ui.Button(label="Review and approve",
+                        style=discord.ButtonStyle.primary, custom_id="review." + key))
+                    await channel.send(
+                        f"YouTube channel {draft['channel']} • {draft['when']}\n"
+                        "Preview before approving. Submit the form to schedule this video only. "
+                        "Delivery may occur up to 26 hours later.",
+                        view=view, allowed_mentions=discord.AllowedMentions.none())
+                    seen.add(key)
+                    self.save(seen)
+                after = page["after"]
+                if not after:
+                    break
+            if seen != active:
+                self.save(active)
+        except Exception:
+            logging.exception("UploadForMe review poll failed")
+
+    def save(self, keys):
+        temp = self.receipts.with_suffix(".tmp")
+        temp.write_text(json.dumps(sorted(keys)))
+        temp.replace(self.receipts)
+
+    @commands.Cog.listener()
+    async def on_interaction(self, interaction):
+        if (interaction.guild_id != GUILD or interaction.channel_id != CHANNEL
+                or len(self.secret) < 32 or not self.reviewer.isdigit()):
+            return
+        data = interaction.data or {}
+        match = ACTION.fullmatch(data.get("custom_id", ""))
+        if not match:
+            return
+        submit = match[1] == "approve"
+        if interaction.type.value != (5 if submit else 3):
+            return
+        if str(interaction.user.id) != self.reviewer:
+            await interaction.response.send_message("Only the designated reviewer can approve.", ephemeral=True)
+            return
+        if submit:
+            await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            import asyncio
+            result = await asyncio.wait_for(self.relay(type=interaction.type.value,
+                member={"user": {"id": self.reviewer}}, data=data), 12 if submit else 2.2)
+            payload = result["data"]
+            if result["type"] == 9 and not submit:
+                modal = discord.ui.Modal(title=payload["title"], custom_id=payload["custom_id"], timeout=600)
+                for field in payload["components"]:
+                    item = field["component"]
+                    modal.add_item(discord.ui.Label(text=field["label"], component=discord.ui.TextInput(
+                        custom_id=item["custom_id"], default=item.get("value"), required=item["required"],
+                        max_length=item["max_length"], style=discord.TextStyle(item["style"]))))
+                await interaction.response.send_modal(modal)
+                return
+            message = payload["content"]
+        except Exception:
+            logging.exception("UploadForMe interaction failed")
+            message = "Review unavailable. Check Schedule & History before retrying."
+        if submit:
+            await interaction.edit_original_response(content=message)
+        else:
+            await interaction.response.send_message(message, ephemeral=True)
+
+
+async def setup(bot):
+    await bot.add_cog(UploadReviews(bot))

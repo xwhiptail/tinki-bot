@@ -122,3 +122,6 @@ Use this as the default workflow unless the user says otherwise:
   - `scripts/install_host_metrics_timer.sh` installs a 5-minute systemd timer on the host
   - remote wrappers exist for both shell and PowerShell flows
 - The monitoring setup prints public IPv4, root volume, and T4g follow-up notes, but does not auto-modify the instance family or root volume type.
+
+## UploadForMe Gateway reviews
+Added optional upload_reviews cog for the requested Discord channel. Focused pytest passed (2). Full Windows suite had 716 passed, 15 skipped and two failures in DNS link context and bowling timeout handling. No deployment or stash created. Next configure both services per INSTALL.md and UploadForMe API-DRAFTS.md before live verification.

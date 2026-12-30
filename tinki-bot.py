@@ -28,6 +28,7 @@ COGS = [
     'cogs.url_filter',
     'cogs.muse',
     'cogs.studio_watch',
+    'cogs.upload_reviews',
 ]
 
 
