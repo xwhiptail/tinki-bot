@@ -125,3 +125,4 @@ Use this as the default workflow unless the user says otherwise:
 
 ## UploadForMe Gateway reviews
 Added optional upload_reviews cog for the requested Discord channel. Focused pytest passed (2). Full Windows suite had 716 passed, 15 skipped and two failures in DNS link context and bowling timeout handling. No deployment or stash created. Next configure both services per INSTALL.md and UploadForMe API-DRAFTS.md before live verification.
+Reviewer update: Tinki now takes the reviewer from authenticated Pages polling and forwards the actual Discord actor. Optional local pin must match. Two focused bot tests and 17 Pages tests passed. Deployment still pending.

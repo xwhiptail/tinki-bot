@@ -23,11 +23,12 @@ class UploadReviews(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         self.secret = os.getenv("TINKI_REVIEW_SECRET", "").encode()
-        self.reviewer = os.getenv("DISCORD_REVIEWER_ID", "")
+        self.local_reviewer = os.getenv("DISCORD_REVIEWER_ID", "")
+        self.reviewer = ""
         self.receipts = config.DATA_DIR / "upload_reviews.json"
 
     async def cog_load(self):
-        if len(self.secret) >= 32 and self.reviewer.isdigit():
+        if len(self.secret) >= 32:
             self.poll.start()
 
     def cog_unload(self):
@@ -57,6 +58,13 @@ class UploadReviews(commands.Cog):
             after = None
             while True:
                 page = await self.relay(type="pending", after=after)
+                reviewer = page.get("reviewer", "")
+                if not re.fullmatch(r"[0-9]{17,20}", reviewer) or (
+                        self.local_reviewer and self.local_reviewer != reviewer):
+                    self.reviewer = ""
+                    logging.error("UploadForMe reviewer missing or mismatched")
+                    return
+                self.reviewer = reviewer
                 for draft in page["drafts"]:
                     key = draft["key"]
                     active.add(key)
@@ -107,7 +115,7 @@ class UploadReviews(commands.Cog):
         try:
             import asyncio
             result = await asyncio.wait_for(self.relay(type=interaction.type.value,
-                member={"user": {"id": self.reviewer}}, data=data), 12 if submit else 2.2)
+                member={"user": {"id": str(interaction.user.id)}}, data=data), 12 if submit else 2.2)
             payload = result["data"]
             if result["type"] == 9 and not submit:
                 modal = discord.ui.Modal(title=payload["title"], custom_id=payload["custom_id"], timeout=600)
