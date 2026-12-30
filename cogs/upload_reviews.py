@@ -80,6 +80,37 @@ class UploadReviews(commands.Cog):
                 response.raise_for_status()
                 return await response.json()
 
+    async def mark_done(self, card, key, when):
+        if not card or card.author.id != self.bot.user.id:
+            return False
+        if not any(getattr(button, "custom_id", None) == "review." + key
+                   for row in card.components for button in row.children):
+            return False
+        header = card.content.splitlines()[0]
+        if not header.endswith(when):
+            return False
+        await card.edit(content=f"\u2705 **Done** · Approved and scheduled\n{header}",
+                        view=None, allowed_mentions=discord.AllowedMentions.none())
+        return True
+
+    async def restore_completed_cards(self, channel):
+        # Pre-upgrade approvals verified against the scheduled YouTube media keys.
+        marker = self.receipts.with_name("verified_review_cards.json")
+        if not marker.exists():
+            return
+        verified = json.loads(marker.read_text())
+        count = 0
+        async for card in channel.history(limit=100):
+            for row in card.components:
+                for button in getattr(row, "children", []):
+                    action = getattr(button, "custom_id", None) or ""
+                    if action.startswith("review.") and ACTION.fullmatch(action):
+                        when = verified.get(action.split(".")[1])
+                        if when and await self.mark_done(card, action[7:], when):
+                            count += 1
+        marker.rename(marker.with_suffix(".done"))
+        logging.info("Updated %s verified YouTube review cards", count)
+
     @tasks.loop(minutes=1)
     async def poll(self):
         await self.bot.wait_until_ready()
@@ -121,6 +152,7 @@ class UploadReviews(commands.Cog):
                     break
             if seen != active:
                 self.save(active)
+            await self.restore_completed_cards(channel)
         except Exception:
             logging.exception("UploadForMe review poll failed")
 
@@ -166,6 +198,15 @@ class UploadReviews(commands.Cog):
             logging.exception("UploadForMe interaction failed")
             message = "Review unavailable. Check Schedule & History before retrying."
         if submit:
+            prefix = "Approved and scheduled for "
+            if message.startswith(prefix):
+                try:
+                    updated = await self.mark_done(interaction.message, data["custom_id"][8:],
+                                                   message[len(prefix):])
+                    if not updated:
+                        logging.warning("Could not match approved YouTube review card")
+                except Exception:
+                    logging.exception("Could not update approved YouTube review card")
             await interaction.edit_original_response(content=message)
         else:
             await interaction.response.send_message(message, ephemeral=True)

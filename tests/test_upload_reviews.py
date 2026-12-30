@@ -83,3 +83,22 @@ async def test_status_mention(cog):
     cog.relay.side_effect = RuntimeError()
     await AI.on_message(NS(bot=cog.bot), msg)
     assert "couldn't check" in msg.reply.call_args.args[0]
+
+@pytest.mark.parametrize("success", [True, False])
+async def test_approval_card(cog, success):
+    cog.reviewer = "123456789012345678"
+    when = "2026-12-30T17:00:00.000Z"
+    card = NS(author=cog.bot.user, content="YouTube channel test " + when + "\nPreview",
+              components=[NS(children=[NS(custom_id="review." + KEY)])], edit=AsyncMock())
+    i = NS(guild_id=GUILD, channel_id=CHANNEL, user=NS(id=int(cog.reviewer)), response=AsyncMock(),
+           type=discord.InteractionType.modal_submit, data=dict(custom_id="approve." + KEY),
+           message=card, edit_original_response=AsyncMock())
+    result = "Approved and scheduled for " + when if success else "Could not confirm approval."
+    cog.relay.return_value = dict(type=4, data=dict(content=result))
+    await cog.on_interaction(i)
+    i.edit_original_response.assert_awaited_once_with(content=result)
+    if success:
+        assert "Done" in card.edit.call_args.kwargs["content"]
+        assert card.edit.call_args.kwargs["view"] is None
+    else:
+        card.edit.assert_not_awaited()
