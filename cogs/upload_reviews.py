@@ -142,9 +142,11 @@ class UploadReviews(commands.Cog):
                         style=discord.ButtonStyle.primary, custom_id="review." + key))
                     await channel.send(
                         f"YouTube channel {draft['channel']} • {draft['when']}\n"
-                        "Preview before approving. Submit the form to schedule this video only. "
+                        f"<@{reviewer}> Preview before approving. Submit the form to schedule this video only. "
                         "Delivery may occur up to 26 hours later.",
-                        view=view, allowed_mentions=discord.AllowedMentions.none())
+                        view=view, allowed_mentions=discord.AllowedMentions(
+                            users=[discord.Object(id=int(reviewer))], roles=False,
+                            everyone=False, replied_user=False))
                     seen.add(key)
                     self.save(seen)
                 after = page["after"]

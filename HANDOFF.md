@@ -4,6 +4,8 @@ Use this file as the shared resume point between Codex and Claude Code.
 
 ## Current State
 
+- New UploadForMe review cards mention only the configured reviewer. Existing receipt deduplication stays in place. Run tests/test_upload_reviews.py. No stash.
+
 - Confirmed Discord approvals edit the original card to Done and remove buttons. Check the one-time migration count for three verified cards after release. No stash.
 
 - Tinki review form defaults to public and no on open. Explicit submission and edited values are preserved. Verify via tests/test_upload_reviews.py and reopen a Discord form after deployment. No stash.
