@@ -19,6 +19,40 @@ URL = "https://uploadforme.com/api/discord"
 ACTION = re.compile(r"(review|approve)\.[\w-]{32}\.[\w-]{43}")
 
 
+async def handle_status(bot, message):
+    if (getattr(message.channel, "id", None) != CHANNEL
+            or getattr(message.guild, "id", None) != GUILD
+            or not re.search(fr"<@!?{bot.user.id}>", message.content)
+            or not re.search(r"\b(video|upload|draft)s?\b", message.content, re.I)
+            or not re.search(r"\b(status(es)?|pending|awaiting review)\b", message.content, re.I)):
+        return False
+
+    reviews = bot.get_cog("UploadReviews")
+    answer = "I couldn't check pending YouTube drafts. Check UploadForMe Schedule & History."
+    if reviews and len(reviews.secret) >= 32:
+        try:
+            page = await reviews.relay(type="pending", after=None)
+            actor = str(message.author.id)
+            if actor != page["reviewer"] or reviews.local_reviewer not in ("", actor):
+                answer = "Only the designated reviewer can check pending drafts."
+            else:
+                rows = page["drafts"]
+                count = f"{len(rows)}" if not page["after"] else f"at least {len(rows)}"
+                lines = [f"YouTube drafts awaiting approval: {count}."]
+                for row in rows[:5]:
+                    draft_id = row["key"].split(".")[0]
+                    lines.append(f"[Preview {draft_id[:8]}](https://uploadforme.com/#review-draft={draft_id})"
+                                 f" | Channel {row['channel']} | {row['when']}")
+                if len(rows) > 5 or page["after"]:
+                    lines.append("Showing up to five previews.")
+                lines.append("For scheduled, published or failed videos, check UploadForMe Schedule & History.")
+                answer = "\n".join(lines)
+        except Exception:
+            logging.exception("UploadForMe status lookup failed")
+    await message.reply(answer, allowed_mentions=discord.AllowedMentions.none())
+    return True
+
+
 class UploadReviews(commands.Cog):
     def __init__(self, bot):
         self.bot = bot

@@ -58,3 +58,23 @@ async def test_gateway_review(cog):
     await cog.on_interaction(i)
     i.response.defer.assert_awaited_once()
     i.edit_original_response.assert_awaited_once_with(content="Scheduled")
+
+async def test_status_mention(cog):
+    from cogs.ai import AI
+    cog.bot.user.id = 99
+    cog.bot.get_cog.return_value = cog
+    msg = NS(author=NS(id=123456789012345678, bot=False), guild=NS(id=GUILD),
+             channel=NS(id=CHANNEL), reply=AsyncMock(),
+             content="<@99> can you see the video statuses")
+    cog.relay.return_value = dict(reviewer=str(msg.author.id), after=None,
+        drafts=[dict(key=KEY, channel="test", when="later")])
+    await AI.on_message(NS(bot=cog.bot), msg)
+    msg.reply.assert_awaited_once()
+    assert "approval: 1" in msg.reply.call_args.args[0]
+    assert KEY not in msg.reply.call_args.args[0]
+    msg.author.id += 1
+    await AI.on_message(NS(bot=cog.bot), msg)
+    assert "Only the designated" in msg.reply.call_args.args[0]
+    cog.relay.side_effect = RuntimeError()
+    await AI.on_message(NS(bot=cog.bot), msg)
+    assert "couldn't check" in msg.reply.call_args.args[0]

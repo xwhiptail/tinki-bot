@@ -4,6 +4,8 @@ Use this file as the shared resume point between Codex and Claude Code.
 
 ## Current State
 
+- Reviewer mentions in the review channel fetch pending drafts directly. 92 focused tests passed. Full suite 717 passed, 15 skipped, DNS and bowling timeout tests failed. Live verification pending. No stash created.
+
 Older entries were trimmed on 2026-11-29; use `git log -p HANDOFF.md` for the full history (TINKILEAKS, troubleshooting sessions, GPT-6 model split, historian).
 
 - Webhook link-fixer reposts + visual `!topgifs` previews (2026-12-06): updated `cogs/url_filter.py` (`URLFilter`) to repost fixed social/Twitch-clip links via a cached per-channel `Tinki Link Fixer` webhook using the original author's display name and avatar (including thread support via `parent.webhooks()`), tracking `_repost_authors` so `❌` deletion still works and falling back to `@User originally posted:` when webhooks aren't permitted or `message.reference` is set. Updated `utils/gif_cache.py` (`resolve_direct_gif_url`) and `cogs/emotes.py` (`top_gifs`) to display actual animated GIF embeds in `!topgifs` (attaching cached `.gif` files, using direct `.gif` URLs, and resolving Tenor/Giphy share pages to direct `.gif` URLs in batches of 5). Added regression tests in `tests/test_text_helpers.py` and `tests/test_emotes.py` (`125 passed`).

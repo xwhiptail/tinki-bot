@@ -1209,6 +1209,9 @@ class AI(TroubleshootingMixin, commands.Cog):
     async def on_message(self, message):
         if message.author.bot:
             return
+        from .upload_reviews import handle_status
+        if await handle_status(self.bot, message):
+            return
         # #muse mirrors the Muse notes mailbox (cogs/muse.py); Tinki's AI stays out of it.
         if getattr(message.channel, "name", None) == CHANNEL_MUSE:
             return
