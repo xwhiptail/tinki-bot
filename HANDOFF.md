@@ -4,6 +4,8 @@ Use this file as the shared resume point between Codex and Claude Code.
 
 ## Current State
 
+- TikTok Inbox alerts poll separately every minute and persist delivery receipts in tiktok_inbox.json. First startup includes the previous hour. Deploy UploadForMe first. Six upload review tests passed. No stash.
+
 - New UploadForMe review cards mention only the configured reviewer. Existing receipt deduplication stays in place. Run tests/test_upload_reviews.py. No stash.
 
 - Confirmed Discord approvals edit the original card to Done and remove buttons. Check the one-time migration count for three verified cards after release. No stash.

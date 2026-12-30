@@ -106,3 +106,29 @@ async def test_approval_card(cog, success):
         assert card.edit.call_args.kwargs["view"] is None
     else:
         card.edit.assert_not_awaited()
+
+async def test_tiktok_inbox_once_across_restart(cog):
+    import time
+    channel = NS(guild=NS(id=GUILD), send=AsyncMock())
+    cog.bot.wait_until_ready = AsyncMock()
+    cog.bot.get_channel.return_value = channel
+    item = dict(delivery="d"*43, started=int(time.time()*1000), title="Clip",
+                caption="Why?\n#shorts #InspectorFig", token="z"*80)
+    cog.relay.return_value = dict(reviewer="123456789012345678",
+        items=[item,dict(item, delivery="o"*43, started=1)])
+    cog.local_reviewer = "111111111111111111"
+    await cog.poll_tiktok()
+    channel.send.assert_not_awaited()
+    cog.local_reviewer = ""
+    await cog.poll_tiktok()
+    await cog.poll_tiktok()
+    channel.send.assert_awaited_once()
+    args = channel.send.call_args
+    assert "<@123456789012345678>" in args.args[0] and item["caption"] in args.args[0]
+    assert args.kwargs["allowed_mentions"].to_dict()["users"] == [123456789012345678]
+    assert args.kwargs["view"].children[0].url == "https://uploadforme.com/tiktok-caption/#" + item["token"]
+    item.update(delivery="b"*43, caption="x"*2200)
+    await cog.poll_tiktok()
+    assert channel.send.await_count == 2
+    assert len(channel.send.call_args.args[0]) < 2000
+    assert channel.send.call_args.kwargs["view"].children[0].label == "Copy caption and hashtags"

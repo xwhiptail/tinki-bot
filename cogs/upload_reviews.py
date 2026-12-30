@@ -64,9 +64,11 @@ class UploadReviews(commands.Cog):
     async def cog_load(self):
         if len(self.secret) >= 32:
             self.poll.start()
+            self.poll_tiktok.start()
 
     def cog_unload(self):
         self.poll.cancel()
+        self.poll_tiktok.cancel()
 
     async def relay(self, **event):
         raw = json.dumps(dict(event, guild_id=str(GUILD), channel_id=str(CHANNEL),
@@ -110,6 +112,60 @@ class UploadReviews(commands.Cog):
                             count += 1
         marker.rename(marker.with_suffix(".done"))
         logging.info("Updated %s verified YouTube review cards", count)
+
+    @tasks.loop(minutes=1)
+    async def poll_tiktok(self):
+        await self.bot.wait_until_ready()
+        try:
+            channel = self.bot.get_channel(CHANNEL)
+            if not channel or channel.guild.id != GUILD:
+                return
+            page = await self.relay(type="tiktok_inbox")
+            reviewer = page.get("reviewer", "")
+            if not re.fullmatch(r"[0-9]{17,20}", reviewer) or (
+                    self.local_reviewer and self.local_reviewer != reviewer):
+                return
+            path = self.receipts.with_name("tiktok_inbox.json")
+            now = int(time.time() * 1000)
+            state = json.loads(path.read_text()) if path.exists() else {
+                "since": now - 3600000, "sent": {}}
+
+            def persist():
+                tmp = path.with_suffix(".tmp")
+                tmp.write_text(json.dumps(state))
+                tmp.replace(path)
+
+            if not path.exists():
+                persist()
+            for item in reversed(page["items"]):
+                delivery = item["delivery"]
+                if item["started"] < state["since"] or delivery in state["sent"]:
+                    continue
+                if not re.fullmatch(r"[A-Za-z0-9_-]{43}", delivery) or not re.fullmatch(
+                        r"[A-Za-z0-9_-]{32,450}", item["token"]):
+                    continue
+                title = discord.utils.escape_markdown(discord.utils.escape_mentions(
+                    (item.get("title") or "Untitled video").replace("\n", " ")[:140]))
+                text = f"<@{reviewer}> **TikTok draft ready** · {title}\nOpen your TikTok Inbox to finish posting."
+                caption = item.get("caption") or ""
+                view = discord.ui.View(timeout=60)
+                if caption:
+                    view.add_item(discord.ui.Button(label="Copy caption and hashtags",
+                        url="https://uploadforme.com/tiktok-caption/#" + item["token"]))
+                    block = "\n```\n" + caption + "\n```"
+                    if "```" not in caption and len((text + block).encode("utf-16-le")) <= 4000:
+                        text += block
+                else:
+                    text += "\nNo caption was saved."
+                await channel.send(text, view=view if caption else None, suppress_embeds=True,
+                    allowed_mentions=discord.AllowedMentions(users=[discord.Object(id=int(reviewer))],
+                                                            roles=False, everyone=False, replied_user=False))
+                logging.info("TikTok Inbox alert sent for %s", delivery[:10])
+                state["sent"][delivery] = now
+                state["sent"] = {k: v for k, v in state["sent"].items() if now - v < 8 * 86400000}
+                persist()
+        except Exception:
+            logging.exception("UploadForMe TikTok Inbox poll failed")
 
     @tasks.loop(minutes=1)
     async def poll(self):
